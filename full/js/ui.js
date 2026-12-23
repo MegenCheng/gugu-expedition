@@ -5,6 +5,8 @@
   var GG = root.GG, D = GG.data, L = GG.L, A = GG.Audio, Battle = GG.Battle;
   var doc = root.document;
   function $(id) { return doc.getElementById(id); }
+  /* M4-ART-UI */
+  function artOn() { return GG.Art && GG.Art.enabled ? GG.Art : null; }
   function fmt(n) {
     n = Math.floor(n);
     if (n < 10000) return String(n);
@@ -161,6 +163,7 @@
         '<span class="s-lock" style="display:none">锁</span>' +
         '<span class="s-enh" style="display:none"></span>' +
         '<svg viewBox="0 0 24 24" aria-hidden="true">' + SLOT_ICONS[slot.key] + '</svg>' +
+        '<img class="s-art" alt="" style="display:none">' +
         '<span class="s-info"><span class="s-name">' + slot.name + '</span><span class="s-stat">空</span></span>';
       el.addEventListener('click', function () {
         if (S.save.selected === slot.key) return;
@@ -182,8 +185,13 @@
       el.classList.toggle('sel', sv.selected === slot.key);
       el.style.setProperty('--rar', rar ? rar.color : 'transparent');
       var enh = el.querySelector('.s-enh'), set = el.querySelector('.s-set'), lk = el.querySelector('.s-lock');
+      var sArt = el.querySelector('.s-art'), sSvg = el.querySelector('svg');
+      var aNow = artOn();
       if (it) {
         var st = L.itemStats(it, enhLv);
+        if (aNow && aNow.equipUrl(it)) {
+          sArt.src = aNow.equipUrl(it); sArt.style.display = ''; sSvg.style.display = 'none';
+        } else { sArt.style.display = 'none'; sSvg.style.display = ''; }
         el.querySelector('.s-name').textContent = rar.name + '·' + slot.name;
         el.querySelector('.s-stat').textContent = L.statShort(st.key, st.value);
         enh.style.display = enhLv > 0 ? '' : 'none';
@@ -196,6 +204,8 @@
         el.querySelector('.s-name').textContent = slot.name;
         el.querySelector('.s-stat').textContent = '空';
         enh.style.display = 'none'; set.style.display = 'none'; lk.style.display = 'none';
+        if (sArt) sArt.style.display = 'none';
+        if (sSvg) sSvg.style.display = '';
       }
     });
   }
@@ -219,7 +229,9 @@
     var extras = [L.statText(st.key, st.value)];
     (it.affixes || []).forEach(function (a) { extras.push(L.affixText(a)); });
     var line2 = '<span class="ln" style="color:#8a7462;font-size:11.5px">' + extras.join('　') + '</span>';
-    box.innerHTML = line1 + line2 + (it.lock ? '<span class="ln" style="color:#b1811c;font-size:10.5px">已锁定：不会被自动替换，也不会被分解</span>' : '');
+    var aNow = artOn();
+    var dIco = aNow ? '<img class="detail-ico" src="' + aNow.equipUrl(it) + '" alt="">' : '';
+    box.innerHTML = dIco + line1 + line2 + (it.lock ? '<span class="ln" style="color:#b1811c;font-size:10.5px">已锁定：不会被自动替换，也不会被分解</span>' : '');
     var cost = L.enhanceCost(it, enhLv);
     btn.disabled = sv.gold < cost;
     btn.innerHTML = '强化 <i class="coin-dot"></i>' + fmt(cost);
@@ -559,6 +571,7 @@
       if (ri < rSlots && rdef) {
         runeActive++;
         runeRows += '<div class="rn-row"><span class="rn-idx">符' + (ri + 1) + '</span>' +
+          (artOn() ? '<img class="rn-art" src="' + artOn().runeUrl(rk) + '" alt="">' : '') +
           '<div class="rn-body"><div class="rn-name">' + rdef.name + '<em>' + rdef.need + '</em></div><div class="rn-desc">' + rdef.desc + '</div></div>' +
           '<button class="btn sk-btn" data-rnslot="' + ri + '">更换</button></div>';
       } else {
@@ -576,6 +589,7 @@
       if (si < slotCount && sk) {
         var kindTxt = sk.target === 'self' ? (sk.shield ? '护盾' : '增益') : (sk.target === 'all' ? '群体' : sk.target === 'maxHp' ? '单体' : '近战');
         skillRows += '<div class="sk-row"><span class="sk-idx">' + (si + 1) + '</span>' +
+          (artOn() ? '<img class="sk-art" src="' + artOn().skillUrl(skKey) + '" alt="">' : '') +
           '<div class="sk-body"><div class="sk-name">' + sk.name + '<em>' + kindTxt + '</em></div>' +
           '<div class="sk-desc">' + sk.desc + '</div>' +
           '<div class="sk-meta">冷却 ' + (sk.cd * st.skillCd).toFixed(1) + ' 秒' + (sk.mult ? ' · 技能伤害 ' + Math.round(sk.mult * st.skillDmg * 100) + '%' : '') + '</div></div>' +
@@ -593,7 +607,7 @@
       : '<div class="cp-empty">暂无上阵同伴（首次击败第 5 关 BOSS 解锁矿工菇）</div>';
     var html =
       '<div class="char-head">' +
-        '<span class="char-avatar" style="background:' + (CLS_COLORS[sv.cls] || '#9aa4b2') + '">' + cls.name.charAt(0) + '</span>' +
+        '<span class="char-avatar" style="background:' + (CLS_COLORS[sv.cls] || '#9aa4b2') + '">' + (artOn() ? '<img class="char-avatar-img" src="' + artOn().avatarUrl(sv.cls) + '" alt="">' : cls.name.charAt(0)) + '</span>' +
         '<div class="char-id"><div class="char-name">Lv.' + sv.level + ' ' + cls.name + '<i class="char-tier">' + tierLabel(cls) + '</i></div>' +
         '<div class="char-exp"><i><b style="width:' + expPct + '%"></b></i><span>' + (sv.level >= D.LEVEL_CAP ? '已满级' : '经验 ' + fmt(sv.exp) + '/' + fmt(need)) + '</span></div></div>' +
         '<div class="char-power"><em>战力</em><b>' + fmt(S.power) + '</b></div>' +
@@ -658,8 +672,9 @@
       var kindTxt = sk.target === 'self' ? (sk.shield ? '护盾' : '增益') : (sk.target === 'all' ? '群体' : sk.target === 'maxHp' ? '单体' : '近战');
       var tag = on ? '<em class="sk-tag on">当前</em>' : (at >= 0 && at < slots ? '<em class="sk-tag">槽 ' + (at + 1) + '</em>' : '');
       html += '<button class="sk-pick' + (on ? ' on' : '') + '" data-pick="' + k + '"' + (on ? ' disabled' : '') + '>' +
-        '<div class="sk-pick-head"><b>' + sk.name + '</b>' + tag + '<span>' + kindTxt + ' · 冷却 ' + sk.cd + ' 秒</span></div>' +
-        '<div class="sk-pick-desc">' + sk.desc + '</div></button>';
+        (artOn() ? '<img class="sk-pick-art" src="' + artOn().skillUrl(k) + '" alt="">' : '') +
+        '<div class="sk-pick-body"><div class="sk-pick-head"><b>' + sk.name + '</b>' + tag + '<span>' + kindTxt + ' · 冷却 ' + sk.cd + ' 秒</span></div>' +
+        '<div class="sk-pick-desc">' + sk.desc + '</div></div></button>';
     });
     html += '</div><div class="m-actions"><button class="btn btn-ghost" id="mCancel">返回人物面板</button></div>';
     openModal('技能槽 ' + (slotIdx + 1) + ' · 选择技能', html, function (body) {
@@ -685,8 +700,9 @@
       var un = L.runeUnlocked(sv, r), at = sv.runes.indexOf(r.key), on = at === slotIdx;
       var tag = on ? '<em class="sk-tag on">当前</em>' : (un && at >= 0 && at < slots ? '<em class="sk-tag">槽 ' + (at + 1) + '</em>' : '');
       html += '<button class="sk-pick' + (on ? ' on' : '') + (!un ? ' locked' : '') + '" data-rpick="' + r.key + '"' + (!un || on ? ' disabled' : '') + '>' +
-        '<div class="sk-pick-head"><b>' + r.name + '</b>' + tag + '</div>' +
-        '<div class="sk-pick-desc">' + (un ? ('效果：' + r.desc) : ('未解锁 · 解锁条件：' + r.need)) + '</div></button>';
+        (artOn() ? '<img class="sk-pick-art" src="' + artOn().runeUrl(r.key) + '" alt="">' : '') +
+        '<div class="sk-pick-body"><div class="sk-pick-head"><b>' + r.name + '</b>' + tag + '</div>' +
+        '<div class="sk-pick-desc">' + (un ? ('效果：' + r.desc) : ('未解锁 · 解锁条件：' + r.need)) + '</div></div></button>';
     });
     html += '</div><div class="m-actions"><button class="btn btn-ghost" id="mCancel">返回人物面板</button></div>';
     openModal('符文槽 ' + (slotIdx + 1) + ' · 选择符文', html, function (body) {
@@ -1074,7 +1090,7 @@
         var dlt = pv.better ? ('↑ +' + fmt(pv.delta)) : (pv.delta === 0 ? '±0' : ('↓ ' + fmt(pv.delta)));
         html += '<div class="bag-row' + (it.lock ? ' locked' : '') + '">' +
           '<div class="bag-main">' +
-            '<span class="bag-ico" style="background:' + rar.color + '">' + slot.name.charAt(0) + '</span>' +
+            '<span class="bag-ico" style="background:' + rar.color + '">' + (artOn() ? '<img class="bag-art" src="' + artOn().equipUrl(it) + '" alt="">' : slot.name.charAt(0)) + '</span>' +
             '<div class="bag-info">' +
               '<div class="bag-name" style="color:' + rar.color + '">' + rar.name + '·' + slot.name + ' <b>Lv.' + it.ilvl + '</b>' +
                 (it.set && D.SET_BY_ID[it.set] ? ' <em class="bag-set" style="background:' + D.SET_BY_ID[it.set].bg + ';border-color:' + D.SET_BY_ID[it.set].border + ';color:' + D.SET_BY_ID[it.set].color + '">' + D.SET_BY_ID[it.set].glyph + '套</em>' : '') +
@@ -1192,7 +1208,8 @@
       '<textarea class="set-area" id="impArea" placeholder="把 GUGU4. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. 也兼容）"></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.4.0 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v1.5.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeSave(S.save);

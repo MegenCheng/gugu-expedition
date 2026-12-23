@@ -2,7 +2,7 @@
 
 离线单机放置 RPG（原创同玩法作品），竖版自动战斗 + 点灯开装备 + 多技能构筑 + 背包与强化 + 副本 / 矿山 / 庄园 / 成就，Android 端用 WebView 壳打包，纯静态无依赖、断网可玩。
 
-> 当前版本：**v1.4.0**（versionCode 8，Android 7.0+）。v1.2.0 已通过真机验证，v1.4.0 待真机复验。
+> 当前版本：**v1.5.0**（versionCode 9，Android 7.0+，APK 约 1.05 MB）。v1.2.0 已通过真机验证，v1.5.0 待真机复验。
 
 ## 目录结构
 
@@ -18,7 +18,9 @@
     │   ├── logic.js              # 纯逻辑层（可 Node 直接单测）：掉落、属性、存档、副本等
     │   ├── game.js               # 战斗层 Canvas：渲染、敌人、技能、特效、护盾、灼烧
     │   ├── ui.js                 # 界面与交互：弹窗、背包、人物面板、存档、离线收益
-    │   └── audio.js              # 程序化 WebAudio：5 首 BGM + 25+ 音效
+    │   ├── audio.js              # 程序化 WebAudio：5 首 BGM + 25+ 音效
+    │   └── art.js                # 美术资源清单/预加载/映射（加载失败或 ?art=0 回退矢量）
+    ├── assets/art/               # 正式美术资产（WebP）：英雄/头像/小怪/BOSS/同伴/装备/技能/符文/场景/Logo
     ├── tests/
     │   ├── logic.test.mjs        # 348 条逻辑单测（node 直接跑）
     │   ├── sim.mjs               # 18 小时数值模拟器（多技能/符文/套装/同伴）
@@ -31,7 +33,10 @@
     │   ├── test-inherit.mjs      # 强化归部位专项测试
     │   ├── playtest.mjs          # 108 秒实时试玩
     │   ├── debug10.mjs           # 卡关/复活诊断脚本
-    │   └── make_icons.mjs        # 生成各密度桌面图标
+    │   ├── make_icons.mjs        # 生成各密度桌面图标
+    │   ├── test-art.mjs          # 美术验收（资产完整性/预加载/图标映射/?art=0 回退）
+    │   ├── build_art.mjs         # 美术总构建（SVG → WebP + 桌面图标）
+    │   └── art_lib.mjs / art_icons.mjs / art_scenes.mjs  # 原创矢量美术源生成器
     ├── android/                  # Android WebView 壳工程（aapt2+javac+d8+zipalign+apksigner 手动管线）
     └── release/                  # 签名 APK 产出目录（不纳入版本库）
 ```
@@ -58,6 +63,14 @@ node tools/test-m42.mjs           # M4.2 端到端
 node tools/test-m3.mjs            # M3 端到端
 node tools/test-inherit.mjs       # 强化归部位
 node tools/playtest.mjs           # 108 秒实时试玩
+node tools/test-art.mjs           # M4-Art 美术验收（34 项）
+```
+
+重新生成美术资产（可选，需要构建期依赖 sharp）：
+
+```bash
+cd full/tools/.tooling && npm install sharp@0.33.5
+cd ../.. && node tools/build_art.mjs
 ```
 
 ## 打包 Android APK
@@ -89,10 +102,11 @@ bash android/build_apk.sh
 - `完整单机版开发计划.md`：完整版规划与里程碑
 - `full/M4_多技能槽与背包方案.md`：M4 多技能槽与背包设计及实施备注
 - `full/M4.2_内容与体验扩展方案.md`：M4 后续内容扩展设计与实施结果
-- `full/M4-Art_美术完善方案.md`：美术去占位化方案（暂缓）
+- `full/M4-Art_美术完善方案.md`：美术去占位化方案与 v1.5.0 实施结果
 
 ## 版本
 
+- v1.5.0：M4-Art 核心美术（10 职业手绘风立绘与头像、6 小怪、6 BOSS、8 同伴、42 装备图标、30 技能图标、12 符文图标、6 张章节场景、品牌图标与 Logo，APK 约 1.05 MB）
 - v1.4.0：M4 后续内容（符文 / 30 技能 / 3 套装 / 同伴 8 / 背包扩容 / 成就 30 / 塔里程碑 / 新敌型 / 程序化 BGM）
 - v1.2.0：M4.1 多技能槽 + 背包 + 强化归部位（真机验证通过）
 - v1.1.0：M3 副本 / 矿山 / 庄园 / 成就 / 技能升级

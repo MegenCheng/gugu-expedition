@@ -1,6 +1,6 @@
 # M4-Art 美术完善方案（去占位化 · 正式资产版）
 
-> 状态：待确认风格方向（第 9 节 4 个决策）→ 先出 3 张 A0 风格稿冻结 → 再批量生产
+> 状态：**v1.5.0 已实施核心第一批**（A+ 糖霜淡彩·轻厚涂；原创 SVG 生成器 + WebP 资产 + 接入与验收；详见文末「10. v1.5.0 实施结果」）。UI 9-slice / VFX 帧图集 / 启动页为后续可选。
 > 关联：`完整单机版开发计划.md` M4「内容与美术」（4–6 天、全程无占位素材、美术风格统一、包体 <15MB）；`M4.2_内容与体验扩展方案.md`（技能 30 / 符文 12 / 套装 3 / 同伴 8）
 > 适用于 v1.3.0–v1.4.x：美术与功能并行推进，资产键名以本方案附录 A 为准。
 
@@ -342,3 +342,20 @@ GG.Art = {
 - **符文 12**：`keen, tough, greed, lethal, focus, amplify, bulwark, regen, thorns, execute, wick, hunter`
 - **状态/效果**：`shield, burn, buff, heal, dmgreduce, execute`
 - **场景**：`ch1_meadow, ch2_forest, ch3_dunes, ch4_frost, ch5_citadel, tower_corridor`
+
+
+## 10. v1.5.0 实施结果（核心美术第一批）
+
+**已交付资产**（`full/assets/art/`，WebP/PNG 共 133 个文件、约 897 KB；生成器在 `full/tools/art_lib.mjs`、`art_icons.mjs`、`art_scenes.mjs`、`build_art.mjs`）：
+- 英雄：10 职业独立立绘（`hero_<cls>.webp`）+ 10 职业头像（`avatar_<cls>.webp`）；按四系配色与专属头饰/武器区分（见习木剑、战士铁剑、狂战士双刃斧、圣盾骑士塔盾锤、法师星杖、元素使焰晶杖、秘术师虚空杖、射手短弓、游侠长弓、猎魔人黑羽弩）。
+- 小怪 6：三色史莱姆 / 暗夜蝙蝠 / 幽灵菇 / 石甲虫；BOSS 6：史莱姆王 / 毒光菇王 / 沙甲蝎王 / 冰晶雪怪 / 暗夜菇王 / 星界守卫（按章节与塔映射，普通 BOSS 缩小、章节首领完整尺寸）。
+- 同伴 8：矿工菇 / 风精灵 / 火尾狐 / 盾卫龟 / 雷鸟 / 星灵 / 矿灵 / 园丁菇。
+- 装备图标 42：`equip_<t1|t2|t3|t4|gugu|fire|thorn>_<slot>.webp`；技能图标 30（`skill_<key>.webp`）；符文图标 12（`rune_<key>.webp`）。
+- 场景 6：`ch1_meadow / ch2_forest / ch3_dunes / ch4_frost / ch5_citadel / tower_corridor`（1024×768，底部 27% 行走带、底对齐 cover）。
+- 品牌：`brand/app_icon_512.png`（同步写入 `android/res/mipmap-*/ic_launcher.png` 五档）与 `brand/logo.webp`（设置页展示）。
+
+**接入与回退**：`js/art.js` 纯 JS 清单/预加载（无 fetch，file:// 可用）；`?art=0` 或贴图失败自动使用原矢量绘制。`game.js` 背景/英雄/同伴/敌人；`ui.js` 装备格、详情、背包、技能/符文行与选择弹窗、头像、设置页 Logo。布局尺寸与 DOM 结构未改。
+
+**验收**：`tools/test-art.mjs` 34 项通过（资产体积 ≤5.5MB、清单齐全、预加载 36 张 0 失败、6 章场景渲染、图标加载与映射、320×568 无溢出、`?art=0` 回退、全程无报错）；其余测试全过；APK v1.5.0 约 1.05 MB（≤8MB）。
+
+**未做/后续**：6 品质框独立贴图、6 空槽剪影（暂用 CSS 品质边 + 旧矢量和标签）、UI 9-slice 面板/按钮与手绘导航图标、VFX 序列帧图集（保留代码特效 + 粒子）、3 张横幅与启动页/`#boot` 进度条、角色逐帧动作（现为整图变换动画）。

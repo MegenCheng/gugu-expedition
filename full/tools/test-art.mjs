@@ -1,0 +1,117 @@
+// M4-Art 验收：美术资产体积/完整性、预加载、装备/技能/符文/头像图标映射、?art=0 矢量回退
+import { spawn } from 'node:child_process';
+import { writeFileSync, mkdirSync, rmSync, readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+import path from 'node:path';
+
+const DIR = 'D:/工作/小游戏/full';
+const OUT = path.join(DIR, 'tools');
+const URL = 'file:///' + DIR + '/index.html';
+const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PORT = 9342;
+mkdirSync(OUT, { recursive: true });
+rmSync(path.join(OUT, 'profile-art'), { recursive: true, force: true });
+const chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  '--remote-debugging-port=' + PORT, '--user-data-dir=' + path.join(OUT, 'profile-art'), 'about:blank'], { stdio: 'ignore' });
+process.on('exit', () => { try { chrome.kill(); } catch {} });
+async function getTarget() {
+  for (let i = 0; i < 60; i++) {
+    try { const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); const page = list.find(t => t.type === 'page'); if (page) return page; } catch {}
+    await sleep(200);
+  }
+  throw new Error('chrome devtools not ready');
+}
+const target = await getTarget();
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let seq = 0; const pending = new Map(); const errors = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result); }
+  else if (m.method === 'Runtime.exceptionThrown') errors.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+  else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) errors.push('CONSOLE.' + m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description).join(' '));
+};
+const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
+async function ev(expr) { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error('eval failed: ' + (r.exceptionDetails.exception?.description || JSON.stringify(r.exceptionDetails))); return r.result.value; }
+async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(path.join(OUT, name), Buffer.from(r.data, 'base64')); }
+await send('Page.enable'); await send('Runtime.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+
+let pass = 0, fail = 0;
+const ok = (cond, msg, extra) => { if (cond) { pass++; } else { fail++; console.log('FAIL', msg, extra ? JSON.stringify(extra) : ''); } };
+
+function dirSize(d) { let n = 0; for (const f of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); n += f.isDirectory() ? dirSize(p) : statSync(p).size; } return n; }
+const ART = path.join(DIR, 'assets/art');
+const sizeKB = Math.round(dirSize(ART) / 1024);
+ok(sizeKB <= 5500, 'assets/art 总体积 ≤ 5.5MB（实际 ' + sizeKB + ' KB）', sizeKB);
+const manifest = JSON.parse(readFileSync(path.join(ART, 'manifest.json'), 'utf8'));
+ok(manifest.heroes.length === 10, '10 个英雄资产');
+ok(manifest.avatars.length === 10, '10 个头像资产');
+ok(manifest.enemies.length === 6, '6 个小怪资产');
+ok(manifest.bosses.length === 6, '6 个 BOSS 资产');
+ok(manifest.pets.length === 8, '8 个同伴资产');
+ok(manifest.equips.length === 42, '42 个装备图标（6 套系 × 6 部位）');
+ok(manifest.skills.length === 30, '30 个技能图标');
+ok(manifest.runes.length === 12, '12 个符文图标');
+ok(manifest.scenes.length === 6, '6 张场景背景');
+for (const [d, arr] of [['hero', manifest.heroes], ['avatar', manifest.avatars], ['enemy', manifest.enemies], ['boss', manifest.bosses], ['pet', manifest.pets], ['bg', manifest.scenes]]) {
+  const miss = arr.filter(k => !existsSync(path.join(ART, d, (d === 'boss' ? k : d === 'bg' ? k : k) + '.webp')));
+  // 目录内直接按文件名核验
+  const files = readdirSync(path.join(ART, d));
+  ok(files.length >= arr.length && arr.every(k => files.some(f => f.indexOf(k.replace(/^pet_/, '')) >= 0)), d + ' 目录资产齐全', { n: files.length });
+}
+for (const [nm, px] of [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]]) {
+  const p = path.join(DIR, 'android/res/mipmap-' + nm, 'ic_launcher.png');
+  ok(existsSync(p) && statSync(p).size > 200, 'mipmap-' + nm + ' 图标存在（' + px + 'px）');
+}
+
+// 1) 正常加载：预加载完成 & 全部核心贴图就绪
+await send('Page.navigate', { url: URL });
+await sleep(2600);
+const pre = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, total: GG.Art.total, done: GG.Art.done, failed: GG.Art.failed, imgs: Object.keys(GG.Art.imgs).filter(function(k){ var i = GG.Art.imgs[k]; return i && i.complete && i.naturalWidth > 0; }).length, heroImg: !!GG.Art.get('hero_novice'), scene: GG.Art.sceneForStage(1), boss: GG.Art.bossForStage(46), tower: GG.Art.sceneForStage(120) })`));
+ok(pre.enabled === true && pre.ready === true, '美术资源预加载完成', pre);
+ok(pre.failed === 0 && pre.done === pre.total && pre.total >= 36, '核心贴图 0 失败（' + pre.done + '/' + pre.total + '）', pre);
+ok(pre.imgs === pre.total && pre.heroImg, '全部核心贴图可解码（' + pre.imgs + ' 张）', pre);
+ok(pre.scene === 'ch1_meadow' && pre.boss === 'scorpion' && pre.tower === 'tower_corridor', '场景/BOSS 按章节映射正确', pre);
+await shot('art-01-battle.png');
+
+// 2) 场景切换绘制 6 章 + 塔都不报错
+const scenesOk = await ev(`(function(){ var s = GG.state.save, errs = []; var orig = s.stage; [1,21,41,61,81,101].forEach(function(st){ s.stage = st; GG.Battle.resize(); GG.Battle.render(); }); s.stage = orig; return errs.length === 0; })()`);
+ok(scenesOk, '6 张场景逐章绘制无异常');
+
+// 3) 界面图标：装备格/背包/技能/符文/头像
+await ev(`(function(){ var s = GG.state.save; var slots = ['weapon','helmet','armor','boots','necklace','ring']; slots.forEach(function(k, i){ s.equipped[k] = { slot: k, rar: 4, ilvl: 10 + i * 12, set: i === 0 ? 2 : (i === 1 ? 3 : (i === 2 ? 1 : 0)), affixes: [], lock: 0 }; s.slotEnh[k] = 5; }); s.cls = 'elementalist'; s.level = 46; s.skills = ['fireball','lavaburst','firstaid']; s.runes = ['keen','tough','greed']; s.cleared = 40; s.bag.items = [{ slot: 'weapon', rar: 5, ilvl: 40, set: 2, affixes: [], lock: 0 }, { slot: 'helmet', rar: 2, ilvl: 12, set: 0, affixes: [], lock: 1 }]; GG.UI.renderAll(); })()`);
+await sleep(400);
+const slotIcons = JSON.parse(await ev(`JSON.stringify(Array.from(document.querySelectorAll('.slot .s-art')).map(function(i){ return { src: i.getAttribute('src'), shown: i.style.display !== 'none', ok: i.complete && i.naturalWidth > 0 }; }))`));
+ok(slotIcons.length === 6 && slotIcons.every(i => i.shown && i.ok && /assets\/art\/equip\/equip_(gugu|fire|thorn|t[1-4])_/.test(i.src)), '装备格 6 件图标加载（含 3 套套装图标）', slotIcons.map(i => i.src));
+await ev(`document.getElementById('btnChar').click()`); await sleep(450);
+const charUi = JSON.parse(await ev(`JSON.stringify({ avatar: (document.querySelector('.char-avatar-img') || {}).src || '', avatarOk: !!(document.querySelector('.char-avatar-img') && document.querySelector('.char-avatar-img').naturalWidth > 0), skImgs: Array.from(document.querySelectorAll('.sk-art')).map(function(i){ return i.naturalWidth > 0; }), rnImgs: Array.from(document.querySelectorAll('.rn-art')).map(function(i){ return i.naturalWidth > 0; }) })`));
+ok(/avatar_elementalist\.webp$/.test(charUi.avatar) && charUi.avatarOk, '人物面板职业头像已替换为美术头像', charUi.avatar);
+ok(charUi.skImgs.length === 3 && charUi.skImgs.every(Boolean), '3 个技能槽显示技能图标', charUi.skImgs);
+ok(charUi.rnImgs.length >= 1 && charUi.rnImgs.every(Boolean), '符文槽显示符文图标', charUi.rnImgs);
+await ev(`document.getElementById('modalTitle').scrollIntoView && 0; document.getElementById('modalBody').parentElement.scrollTop = 9999;`); await sleep(200);
+await shot('art-02-char-runes.png');
+await ev(`document.getElementById('mOk').click()`); await sleep(250);
+await ev(`document.getElementById('btnBag').click()`); await sleep(450);
+const bagIcons = JSON.parse(await ev(`JSON.stringify(Array.from(document.querySelectorAll('.bag-art')).map(function(i){ return { src: i.getAttribute('src'), ok: i.naturalWidth > 0 }; }))`));
+ok(bagIcons.length === 2 && bagIcons.every(i => i.ok), '背包装备行显示装备图标', bagIcons);
+await shot('art-03-bag.png');
+await ev(`document.getElementById('mOk').click()`); await sleep(200);
+await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
+await sleep(300); await shot('art-04-small.png');
+const smallOv = JSON.parse(await ev(`JSON.stringify({ sw: document.documentElement.scrollWidth, iw: innerWidth })`));
+ok(smallOv.sw <= smallOv.iw + 1, '320×568 无横向溢出', smallOv);
+
+// 4) ?art=0 回退
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await send('Page.navigate', { url: URL + '?art=0' });
+await sleep(1400);
+const fb = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, imgs: Object.keys(GG.Art.imgs).length, avatar: !!document.querySelector('.char-avatar-img'), heroFallback: GG.Art.get('hero_novice') === null })`));
+ok(fb.enabled === false && fb.imgs === 0 && fb.heroFallback, '?art=0 禁用美术并回退矢量', fb);
+await shot('art-05-fallback.png');
+
+ok(errors.length === 0, '全程无报错', errors.slice(0, 5));
+console.log(`M4-Art 验收：${pass} 通过，${fail} 失败`);
+console.log('ERRORS:', errors.length ? errors.slice(0, 5) : 'none');
+process.exit(fail ? 1 : 0);

@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
   var GG = root.GG, L = GG.L, D = GG.data, A = GG.Audio;
+  function Art() { return GG.Art && GG.Art.enabled ? GG.Art : null; }
   var FONT = '"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui,sans-serif';
   var TAU = Math.PI * 2;
 
@@ -551,6 +552,28 @@
 
   function drawBackground(t) {
     var W = V.W, H = V.H, gy = V.groundY, s = V.scale;
+    var art = Art();
+    if (art) {
+      var svBg = (GG.state && GG.state.save) || null;
+      var scImg = art.get('scene_' + art.sceneForStage(svBg ? svBg.stage : 1));
+      if (scImg) {
+        var iw = scImg.naturalWidth || 1024, ih = scImg.naturalHeight || 768;
+        var k = Math.max(W / iw, H / ih);
+        var dw = iw * k, dh = ih * k;
+        ctx.drawImage(scImg, (W - dw) / 2, H - dh, dw, dh);
+        /* 场景动态浮尘 / 萤火 / 星屑粒子层（纯代码叠加） */
+        ctx.save();
+        for (var pi = 0; pi < 12; pi++) {
+          var px = ((pi * 0.173 + t * (0.010 + (pi % 4) * 0.003)) % 1) * W;
+          var py = (0.14 + ((pi * 0.37) % 0.58)) * H + Math.sin(t * 1.3 + pi) * 6;
+          ctx.globalAlpha = 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(t * 2 + pi * 1.7));
+          ctx.fillStyle = pi % 3 === 0 ? '#ffe9a0' : '#ffffff';
+          ctx.beginPath(); ctx.arc(px, py, 1.4 + (pi % 3) * 0.7, 0, TAU); ctx.fill();
+        }
+        ctx.restore();
+        return;
+      }
+    }
     var sky = ctx.createLinearGradient(0, 0, 0, gy);
     sky.addColorStop(0, '#86d0ff'); sky.addColorStop(0.55, '#cdeeff'); sky.addColorStop(1, '#fff1d8');
     ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
@@ -663,6 +686,24 @@
     ctx.translate(lunge, bob);
     ctx.scale(s, s);
 
+    var artNow = Art();
+    var heroArtImg = artNow ? artNow.get('hero_' + (sv.cls || 'novice')) : null;
+    if (heroArtImg) {
+      if (h.spin > 0) {
+        ctx.save();
+        ctx.rotate((1 - h.spin / 0.55) * Math.PI * 2 * 1.15);
+        ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
+        ctx.restore();
+      } else {
+        ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
+      }
+      if (h.hurt > 0 && Math.floor(t * 40) % 2 === 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.42; ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
+        ctx.restore();
+      }
+    } else {
     if (h.spin > 0) {
       var p = 1 - h.spin / 0.55;
       ctx.save();
@@ -763,6 +804,7 @@
       }
       ctx.restore();
     }
+    }
     ctx.restore();
 
     if (!dead) {
@@ -780,6 +822,17 @@
     turtle: { body: '#58b57a', accent: '#d6f0c8', glyph: '盾' }
   };
   function drawPet(key, x, y, t, idx) {
+    var art = Art();
+    var pImg = art ? art.get('pet_' + key) : null;
+    if (pImg) {
+      var bobA = Math.sin(t * 5 + idx * 1.7) * 3;
+      ctx.save();
+      ctx.fillStyle = 'rgba(40,80,50,.16)';
+      ctx.beginPath(); ctx.ellipse(x, V.groundY + 4, 11, 3.4, 0, 0, TAU); ctx.fill();
+      ctx.drawImage(pImg, x - 15, y - 27 + bobA, 30, 28);
+      ctx.restore();
+      return;
+    }
     var st = PET_STYLE[key]; if (!st) return;
     var bob = Math.sin(t * 5 + idx * 1.7) * 3;
     ctx.save();
@@ -909,10 +962,50 @@
     ctx.restore();
   }
 
+  function enemyArtKey(e) {
+    if (e.kind === 3) {
+      var sv = (GG.state && GG.state.save) || null;
+      return 'boss_' + (GG.Art ? GG.Art.bossForStage(sv ? sv.stage : 1) : 'slimeking');
+    }
+    return ['slime_green', 'slime_blue', 'slime_purple', 'slime_gold', 'bat', 'ghost', 'beetle'][e.kind] || 'slime_green';
+  }
+  /* 美术贴图绘制敌人（返回 true 表示已画）；返回高度供血条定位 */
+  function drawEnemyArt(e, t, sz, bx, by) {
+    var art = Art(); if (!art) return 0;
+    var key = enemyArtKey(e), img = art.get('enemy_' + key) || (key.indexOf('boss_') === 0 ? art.get(key) : null);
+    if (!img) return 0;
+    var windup = e.state === 'windup';
+    var wob = Math.sin(t * 6 + e.seed);
+    var sx = 1 + wob * 0.045, sy = 1 - wob * 0.045;
+    if (windup) { sy *= 0.88; sx *= 1.08; }
+    if (e.lunge > 0) { sy *= 1.08; sx *= 0.95; }
+    var lx = e.lunge > 0 ? -Math.sin((e.lunge / 0.22) * Math.PI) * 9 * sz : 0;
+    var isBoss = e.kind === 3, isBat = e.kind === 4;
+    var w = isBoss ? (e.isChap ? 104 : 88) * sz : isBat ? 60 * sz : e.kind === 6 ? 66 * sz : e.kind === 5 ? 60 * sz : 58 * sz;
+    var h = isBoss ? (e.isChap ? 112 : 94) * sz : isBat ? 56 * sz : e.kind === 6 ? 60 * sz : e.kind === 5 ? 64 * sz : w * 0.98;
+    var hover = isBat ? Math.sin(t * 5 + e.seed) * 4 * sz : 0;
+    var baseY = by + (isBat ? -12 * sz : 2);
+    ctx.save();
+    if (e.enraged) {
+      ctx.fillStyle = 'rgba(255,90,60,' + (0.22 + Math.sin(t * 14) * 0.08).toFixed(2) + ')';
+      ctx.beginPath(); ctx.ellipse(bx + lx, baseY - h * 0.48, w * 0.55, h * 0.5, 0, 0, TAU); ctx.fill();
+    }
+    ctx.translate(bx + lx, baseY + hover);
+    ctx.scale(sx, sy);
+    ctx.drawImage(img, -w / 2, -h, w, h);
+    if (e.flash > 0) {
+      ctx.save(); ctx.globalAlpha = 0.42; ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(img, -w / 2, -h, w, h); ctx.restore();
+    }
+    ctx.restore();
+    return h;
+  }
+
   function drawEnemies(t) {
     for (var i = 0; i < B.enemies.length; i++) {
       var e = B.enemies[i], sz = enemySize(e);
       var by = V.groundY + 2 - e.yJit * 0.3;
+      var artH = 0;
       if (e.dead) {
         var k = 1 - e.deadT / 0.28;
         ctx.save();
@@ -921,15 +1014,16 @@
         ctx.translate(e.x, cy);
         ctx.scale(1 + k * 0.45, Math.max(0.12, 1 - k * 0.7));
         ctx.translate(-e.x, -cy);
-        if (e.kind === 4) drawBat(e, t, sz, e.x, by); else drawSlime(e, t, sz, e.x, by);
+        if (!drawEnemyArt(e, t, sz, e.x, by)) { if (e.kind === 4) drawBat(e, t, sz, e.x, by); else drawSlime(e, t, sz, e.x, by); }
         ctx.restore();
         continue;
       }
       ctx.fillStyle = 'rgba(40,80,50,.2)';
       ctx.beginPath(); ctx.ellipse(e.x, V.groundY + 4, 22 * sz, 6 * sz, 0, 0, TAU); ctx.fill();
-      if (e.kind === 4) drawBat(e, t, sz, e.x, by); else drawSlime(e, t, sz, e.x, by);
+      artH = drawEnemyArt(e, t, sz, e.x, by);
+      if (!artH) { if (e.kind === 4) drawBat(e, t, sz, e.x, by); else drawSlime(e, t, sz, e.x, by); }
       var bw = (e.isChap ? 74 : e.isBoss ? 62 : 40) * sz, bh = 5 * sz + 1;
-      var barY = by - (e.kind === 4 ? 58 : (e.isChap ? 58 : e.isBoss ? 50 : 34)) * sz;
+      var barY = artH ? (by - artH - 10 * sz) : (by - (e.kind === 4 ? 58 : (e.isChap ? 58 : e.isBoss ? 50 : 34)) * sz);
       drawHpBar(e.x, barY, bw, bh, e.hp / e.maxHp, e.enraged ? '#ff4d3d' : (e.isBoss ? '#ff7a3d' : '#ff5a4e'));
     }
   }

@@ -1,6 +1,7 @@
 # 本地工具与缓存
 .workbuddy/
 node_modules/
+full/tools/.tooling/
 **/profile*/
 **/profile-*/
 **/chrome-icon/

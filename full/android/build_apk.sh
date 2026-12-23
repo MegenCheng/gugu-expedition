@@ -19,8 +19,8 @@ if command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
 else
   WORK="/c/Users/cheng/AppData/Local/Temp/gugu_android_build"
 fi
-VER_NAME="1.4.0"
-VER_CODE="8"
+VER_NAME="1.5.0"
+VER_CODE="9"
 APK_NAME="gugu-expedition-v${VER_NAME}.apk"
 KS="$AND/gugu-release.keystore"
 KS_PASS="gugugugu2026"
@@ -34,6 +34,8 @@ cp "$AND/AndroidManifest.xml" "$WORK/AndroidManifest.xml"
 cp -r "$AND/src" "$WORK/src"
 cp "$ROOT/index.html" "$ROOT/style.css" "$WORK/assets/www/"
 cp "$ROOT"/js/*.js "$WORK/assets/www/js/"
+mkdir -p "$WORK/assets/www/assets"
+cp -r "$ROOT/assets/art" "$WORK/assets/www/assets/"
 
 echo "== 2/7 aapt2 compile & link"
 "$BT/aapt2.exe" compile --dir "$WORK/res" -o "$WORK/res.zip"
