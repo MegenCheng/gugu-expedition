@@ -4,7 +4,7 @@
   var GG = root.GG = root.GG || {};
   var D = {};
 
-  D.VERSION = 4;
+  D.VERSION = 5;
   D.SAVE_KEY = 'gugu_expedition_save_v2';
   D.OLD_SAVE_KEY = 'gugu_expedition_save_v1';
 
@@ -197,6 +197,19 @@
   D.AUTO_SALVAGE_MAX = 3;  /* 普通(0) / 精良(1) / 稀有(2) / 史诗(3) 及以下自动分解 */
   D.AUTO_SALVAGE_DEFAULT = 1;
   D.TOWER_MILESTONE = 10;  /* 无尽塔每 10 层首通里程碑奖励 */
+
+  /* ================= v1.7：战斗爆发键 / 2 倍速 / 构筑预设 ================= */
+  D.BURST = {
+    max: 100,
+    gainHit: 3,      /* 普攻弹道命中一只敌人 */
+    gainSkill: 5,    /* 每次成功施放技能（按施放计一次，与目标数无关） */
+    gainKill: 4,     /* 击杀一只敌人 */
+    mult: 3.5,       /* 全屏爆发：攻击 × 3.5 */
+    autoDelay: 6,    /* 满槽后自动释放等待（秒，战斗时钟） */
+    resetCd: true    /* 释放后所有技能槽冷却清零 */
+  };
+  D.SPEED2_UNLOCK_CLEARED = 10; /* 通关第 10 关解锁 2 倍速 */
+  D.PRESET_SLOTS = 3;           /* 构筑预设槽数 */
 
   /* 同伴：共 4 只，首次击败对应关卡的 BOSS 解锁，可上阵 2 只 */
   D.COMPANIONS = [

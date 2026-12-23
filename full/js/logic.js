@@ -474,12 +474,18 @@
     save.bag.autoSalvage = clamp(Math.floor(n), D.AUTO_SALVAGE_MIN, D.AUTO_SALVAGE_MAX);
     return save.bag.autoSalvage;
   }
+  /* v1.7 套装保护开关（默认开） */
+  function setSetProtect(save, v) {
+    if (!save) return false;
+    save.setProtect = !!v;
+    return save.setProtect;
+  }
   function dropAutoSalvaged(save, item) {
     var line = autoSalvageLine(save);
     return line >= 0 && item.rar <= line;
   }
-  /* 把 item 装到 slotKey 后的战力（不修改 save） */
-  function powerWithEquip(save, slotKey, item) {
+  /* 把 item 装到 slotKey 后的属性（不修改 save） */
+  function statsWithEquip(save, slotKey, item) {
     var trial = {}, k;
     for (k in save) if (Object.prototype.hasOwnProperty.call(save, k)) trial[k] = save[k];
     trial.equipped = {};
@@ -488,7 +494,58 @@
       trial.equipped[key] = (save && save.equipped && save.equipped[key]) || null;
     }
     trial.equipped[slotKey] = item || null;
-    return power(computeStats(trial));
+    return computeStats(trial);
+  }
+  /* 把 item 装到 slotKey 后的战力（不修改 save） */
+  function powerWithEquip(save, slotKey, item) {
+    return power(statsWithEquip(save, slotKey, item));
+  }
+  /* 各套装当前生效档位：6 / 4 / 2 / 0（取最高已激活档） */
+  function setTiers(st) {
+    var counts = (st && st.setCounts) || {}, out = {};
+    D.SETS.forEach(function (set) {
+      var c = counts[set.id] || 0;
+      out[set.id] = c >= 6 ? 6 : c >= 4 ? 4 : c >= 2 ? 2 : 0;
+    });
+    return out;
+  }
+  /* 装备唯一 id：保证 equipped 与背包内物品都有不重复正整数 uid（幂等） */
+  function ensureUids(save) {
+    if (!save) return save;
+    var seen = {}, next = Math.max(1, Math.floor(Number(save.nextUid) || 1));
+    function visit(it) {
+      if (!it || typeof it !== 'object') return;
+      var u = Math.floor(Number(it.uid) || 0);
+      if (u > 0 && !seen[u]) { seen[u] = 1; it.uid = u; if (u >= next) next = u + 1; }
+      else { it.uid = next++; seen[it.uid] = 1; }
+    }
+    if (save.equipped) {
+      for (var i = 0; i < D.SLOTS.length; i++) visit(save.equipped[D.SLOTS[i].key]);
+    }
+    var items = bagItems(save);
+    for (var j = 0; j < items.length; j++) visit(items[j]);
+    save.nextUid = next;
+    return save;
+  }
+  function cloneItem(it) {
+    if (!it) return null;
+    var afs = [];
+    var src = it.affixes || [];
+    for (var i = 0; i < src.length; i++) afs.push({ k: src[i].k, v: src[i].v });
+    return { uid: Math.floor(Number(it.uid) || 0), slot: it.slot, rar: it.rar, ilvl: it.ilvl, set: it.set || 0, affixes: afs, lock: it.lock ? 1 : 0 };
+  }
+  function findItemByUid(save, uid) {
+    uid = Math.floor(Number(uid) || 0);
+    if (!save || uid <= 0) return null;
+    if (save.equipped) {
+      for (var i = 0; i < D.SLOTS.length; i++) {
+        var key = D.SLOTS[i].key, it = save.equipped[key];
+        if (it && Number(it.uid) === uid) return { where: 'equipped', slot: key, item: it };
+      }
+    }
+    var items = bagItems(save);
+    for (var j = 0; j < items.length; j++) if (items[j] && Number(items[j].uid) === uid) return { where: 'bag', idx: j, item: items[j] };
+    return null;
   }
   /* 背包某件装备的对比信息 */
   function previewBagItem(save, idx) {
@@ -522,12 +579,36 @@
   }
   /* 开灯 / 装备副本掉落判定（统一入口） */
   function resolveDrop(save, item) {
+    ensureUids(save);
+    if (item && !(Number(item.uid) > 0)) { item.uid = save.nextUid || 1; save.nextUid = item.uid + 1; }
     var eq = save.equipped || {}, cur = eq[item.slot] || null;
     var slotLocked = !!(cur && cur.lock);
-    var curP = power(computeStats(save));
-    var newP = powerWithEquip(save, item.slot, item);
+    var curStats = computeStats(save), curP = power(curStats);
+    var trialStats = statsWithEquip(save, item.slot, item), newP = power(trialStats);
     var better = newP > curP;
-    var out = { action: 'salvaged', equipped: false, bagged: false, gold: 0, old: null, delta: 0, bagFull: false, locked: slotLocked, autoSold: 0, item: item };
+    var out = { action: 'salvaged', equipped: false, bagged: false, gold: 0, old: null, delta: 0, bagFull: false, locked: slotLocked, autoSold: 0, item: item, protected: false, breakInfo: null };
+    /* v1.7 套装保护：自动换装若会让任一套装档位（6/4/2）下降 → 不换上，绕过自动分解线进包 */
+    if (better && !slotLocked && save.setProtect !== false) {
+      var tb = setTiers(curStats), ta = setTiers(trialStats);
+      for (var si = 0; si < D.SETS.length; si++) {
+        var sid = D.SETS[si].id;
+        if (ta[sid] < tb[sid]) {
+          out.protected = true;
+          out.breakInfo = { setId: sid, key: D.SETS[si].key, name: D.SETS[si].name, before: tb[sid], after: ta[sid] };
+          break;
+        }
+      }
+    }
+    if (out.protected) {
+      var rp = bagTryAdd(save, item);
+      if (rp.ok) {
+        out.action = 'bagged'; out.bagged = true;
+        if (rp.gold) { save.gold += rp.gold; out.gold += rp.gold; out.autoSold += rp.sold; }
+        return out;
+      }
+      var gp = salvageValue(item); save.gold += gp; out.gold += gp; out.bagFull = true;
+      return out;
+    }
     if (better && !slotLocked) {
       eq[item.slot] = item;
       out.action = 'equipped'; out.equipped = true; out.delta = newP - curP; out.old = cur || null;
@@ -662,6 +743,134 @@
     return true;
   }
 
+  /* ================= v1.7：2 倍速 / 构筑预设 ================= */
+  function canFast(save) { return !!save && (save.cleared || 0) >= D.SPEED2_UNLOCK_CLEARED; }
+  function speedMul(save) { return canFast(save) && save.fast ? 2 : 1; }
+  function toggleFast(save) {
+    if (!save || !canFast(save)) { if (save) save.fast = false; return false; }
+    save.fast = !save.fast;
+    return !!save.fast;
+  }
+  function ensurePresets(save) {
+    if (!save) return;
+    if (!Array.isArray(save.presets)) save.presets = [];
+    while (save.presets.length < D.PRESET_SLOTS) save.presets.push(null);
+    if (save.presets.length > D.PRESET_SLOTS) save.presets.length = D.PRESET_SLOTS;
+  }
+  /* 把当前装备/技能/符文/同伴保存到第 idx 个预设槽（深拷贝，不影响当前装备） */
+  function savePreset(save, idx) {
+    if (!save || idx < 0 || idx >= D.PRESET_SLOTS) return { ok: false, reason: 'index', itemCount: 0 };
+    ensureUids(save);
+    ensurePresets(save);
+    var items = {}, n = 0;
+    for (var i = 0; i < D.SLOTS.length; i++) {
+      var key = D.SLOTS[i].key, it = save.equipped ? save.equipped[key] : null;
+      if (it) { items[key] = cloneItem(it); n++; }
+    }
+    var ps = {
+      items: items,
+      skills: Array.isArray(save.skills) ? save.skills.slice(0, D.SKILL_SLOT_MAX) : [],
+      runes: Array.isArray(save.runes) ? save.runes.slice(0, D.RUNE_SLOTS_UNLOCK.length) : [],
+      team: (save.companions && Array.isArray(save.companions.team)) ? save.companions.team.slice(0, D.TEAM_SIZE + 1) : [],
+      at: Date.now()
+    };
+    while (ps.skills.length < D.SKILL_SLOT_MAX) ps.skills.push('');
+    while (ps.runes.length < D.RUNE_SLOTS_UNLOCK.length) ps.runes.push('');
+    save.presets[idx] = ps;
+    return { ok: true, preset: ps, itemCount: n };
+  }
+  function clearPreset(save, idx) {
+    if (!save || idx < 0 || idx >= D.PRESET_SLOTS) return false;
+    ensurePresets(save);
+    if (!save.presets[idx]) return false;
+    save.presets[idx] = null;
+    return true;
+  }
+  /* 预设展示摘要（装备缺失按当前装备/背包实时判定） */
+  function presetInfo(save, idx) {
+    var ps = (save && Array.isArray(save.presets)) ? save.presets[idx] : null;
+    if (!ps) return { filled: false, itemCount: 0, missing: [], missingCount: 0, setText: '', skills: [], runes: [], team: [], at: 0 };
+    var itemCount = 0, missing = [], counts = {}, i;
+    var items = ps.items || {};
+    for (i = 0; i < D.SLOTS.length; i++) {
+      var key = D.SLOTS[i].key, want = items[key];
+      if (!want) continue;
+      itemCount++;
+      if (want.set) counts[want.set] = (counts[want.set] || 0) + 1;
+      if (!findItemByUid(save, want.uid)) missing.push(key);
+    }
+    var setText = D.SETS.filter(function (s) { return counts[s.id]; })
+      .sort(function (a, b) { return (counts[b.id] || 0) - (counts[a.id] || 0); })
+      .map(function (s) { return s.name + ' ' + counts[s.id]; }).join(' · ');
+    return {
+      filled: true, itemCount: itemCount, missing: missing, missingCount: missing.length, setText: setText,
+      skills: (ps.skills || []).filter(function (k) { return !!D.SKILLS[k]; }),
+      runes: (ps.runes || []).filter(function (k) { return !!D.RUNE_BY_KEY[k]; }),
+      team: (ps.team || []).filter(function (k) { return !!D.COMPANION_BY_KEY[k]; }),
+      at: ps.at || 0
+    };
+  }
+  /* 应用第 idx 个预设：按 uid 交换装备（净背包件数不变，强化归部位、保留）；技能/符文/同伴按当前职业与解锁状态过滤 */
+  function applyPreset(save, idx) {
+    if (!save || idx < 0 || idx >= D.PRESET_SLOTS) return { ok: false, reason: 'index', swapped: [], missing: [], missingItems: [] };
+    ensurePresets(save);
+    var ps = save.presets[idx];
+    if (!ps) return { ok: false, reason: 'empty', swapped: [], missing: [], missingItems: [] };
+    ensureUids(save);
+    if (!save.equipped) save.equipped = { weapon: null, helmet: null, armor: null, boots: null, necklace: null, ring: null };
+    var swapped = [], missing = [], missingItems = [], i;
+    var items = ps.items || {};
+    for (i = 0; i < D.SLOTS.length; i++) {
+      var slot = D.SLOTS[i].key, want = items[slot];
+      if (!want || !(Number(want.uid) > 0)) continue;
+      if (want.slot !== slot) continue;
+      var cur = save.equipped[slot] || null;
+      if (cur && Number(cur.uid) === Number(want.uid)) continue;
+      var loc = findItemByUid(save, want.uid);
+      if (!loc || loc.item.slot !== slot) { missing.push(slot); missingItems.push(cloneItem(want)); continue; }
+      if (loc.where !== 'bag') continue;
+      var bag = bagItems(save);
+      bag.splice(loc.idx, 1);
+      save.equipped[slot] = loc.item;
+      if (cur) bag.push(cur);
+      swapped.push(slot);
+    }
+    /* 技能：职业池内 + 槽位数内 + 不重复，再自动补满 */
+    var skBefore = (save.skills || []).join('|');
+    var pool = classSkillPool(save.cls), skSlots = skillSlotCount(save);
+    var newSk = [], wantSk = Array.isArray(ps.skills) ? ps.skills : [];
+    for (i = 0; i < D.SKILL_SLOT_MAX; i++) {
+      var sk = (i < skSlots && wantSk[i] && D.SKILLS[wantSk[i]] && pool.indexOf(wantSk[i]) >= 0 && newSk.indexOf(wantSk[i]) < 0) ? wantSk[i] : '';
+      newSk.push(sk);
+    }
+    save.skills = newSk; autoFillSkills(save);
+    /* 符文：已解锁 + 槽位内 + 不重复，再自动补空 */
+    var rnBefore = (save.runes || []).join('|');
+    var rnSlots = runeSlotCount(save);
+    var newRn = [], wantRn = Array.isArray(ps.runes) ? ps.runes : [];
+    for (i = 0; i < D.RUNE_SLOTS_UNLOCK.length; i++) {
+      var rkey = (i < rnSlots && wantRn[i] && D.RUNE_BY_KEY[wantRn[i]] && runeUnlocked(save, wantRn[i]) && newRn.indexOf(wantRn[i]) < 0) ? wantRn[i] : '';
+      newRn.push(rkey);
+    }
+    save.runes = newRn; autoFillRunes(save);
+    /* 同伴：已解锁 + 不重复 + 不超过当前上阵位 */
+    var tmBefore = ((save.companions && save.companions.team) || []).join('|');
+    if (save.companions) {
+      var unlocked = save.companions.unlocked || [], cap = teamSize(save), team = [], wantTm = Array.isArray(ps.team) ? ps.team : [];
+      for (i = 0; i < wantTm.length && team.length < cap; i++) {
+        var tk = wantTm[i];
+        if (D.COMPANION_BY_KEY[tk] && unlocked.indexOf(tk) >= 0 && team.indexOf(tk) < 0) team.push(tk);
+      }
+      save.companions.team = team;
+    }
+    return {
+      ok: true, swapped: swapped, missing: missing, missingItems: missingItems,
+      skillsChanged: skBefore !== (save.skills || []).join('|'),
+      runesChanged: rnBefore !== (save.runes || []).join('|'),
+      teamChanged: tmBefore !== ((save.companions && save.companions.team) || []).join('|')
+    };
+  }
+
   /* ================= M4.2：背包扩容 / 塔里程碑 ================= */
   function bagCapacity(save) {
     var cap = save && save.bag ? clamp(Math.floor(Number(save.bag.cap) || 0), 0, D.BAG_MAX_CAP) : 0;
@@ -702,7 +911,7 @@
   function newSave(now) {
     now = now || Date.now();
     return {
-      v: 4, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
+      v: 5, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
       oil: D.OIL_START, oilTs: now,
       level: 1, exp: 0, cls: 'novice',
       equipped: { weapon: null, helmet: null, armor: null, boots: null, necklace: null, ring: null },
@@ -718,7 +927,8 @@
       manor: { plots: [{ crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }] },
       ach: {}, life: { harvest: 0, digs: 0, dungeon: 0 },
       flags: { myth: false, set6: false, enh20: false, setFire6: false, setThorn6: false },
-      sound: true, music: true, guideStep: 0, lastTime: now
+      sound: true, music: true, guideStep: 0, lastTime: now,
+      nextUid: 1, fast: false, setProtect: true, presets: [null, null, null]
     };
   }
 
@@ -732,6 +942,7 @@
       }
     }
     return {
+      uid: Math.max(0, Math.floor(Number(raw.uid) || 0)),
       slot: slotKey,
       rar: clamp(Math.floor(Number(raw.rar) || 0), 0, D.RARITIES.length - 1),
       ilvl: clamp(Math.floor(Number(raw.ilvl) || 1), 1, 999),
@@ -883,6 +1094,37 @@
     if (raw.music === false) s.music = false; else s.music = true;
     /* 老档（v<4）跳过新增的第 4 步引导（背包提示） */
     if ((raw.v || 0) < 4 && s.guideStep === 3) s.guideStep = 4;
+    /* ===== v1.7：2 倍速 / 套装保护 / 构筑预设 / 装备 uid ===== */
+    s.setProtect = raw.setProtect !== false;
+    s.fast = raw.fast === true;
+    if (Array.isArray(raw.presets)) {
+      for (var psi = 0; psi < D.PRESET_SLOTS; psi++) {
+        var rps = raw.presets[psi];
+        if (!rps || typeof rps !== 'object') { s.presets[psi] = null; continue; }
+        var pItems = {}, pj, ph;
+        if (rps.items && typeof rps.items === 'object') {
+          for (pj = 0; pj < D.SLOTS.length; pj++) {
+            ph = D.SLOTS[pj].key;
+            var pit = sanitizeItem(rps.items[ph], ph);
+            if (pit && pit.uid > 0) pItems[ph] = pit;
+          }
+        }
+        var pSkills = [];
+        for (pj = 0; pj < D.SKILL_SLOT_MAX; pj++) pSkills.push(rps.skills && typeof rps.skills[pj] === 'string' ? rps.skills[pj] : '');
+        var pRunes = [];
+        for (pj = 0; pj < D.RUNE_SLOTS_UNLOCK.length; pj++) pRunes.push(rps.runes && typeof rps.runes[pj] === 'string' ? rps.runes[pj] : '');
+        var pTeam = [];
+        if (Array.isArray(rps.team)) {
+          for (pj = 0; pj < rps.team.length && pTeam.length < D.TEAM_SIZE + 1; pj++) {
+            if (D.COMPANION_BY_KEY[rps.team[pj]] && pTeam.indexOf(rps.team[pj]) < 0) pTeam.push(rps.team[pj]);
+          }
+        }
+        s.presets[psi] = { items: pItems, skills: pSkills, runes: pRunes, team: pTeam, at: Math.max(0, Number(rps.at) || 0) };
+      }
+    }
+    s.nextUid = clamp(Math.floor(Number(raw.nextUid) || 1), 1, 1e9);
+    ensureUids(s);
+    if (!canFast(s)) s.fast = false;
     /* 同伴自定义解锁条件依赖 mine/life 等字段，等全部字段清洗后再校验一次（并按当前可上阵位裁剪） */
     if (s.companions) {
       unlockCheck(s);
@@ -891,7 +1133,7 @@
     return s;
   }
 
-  /* 导出 / 导入存档码：GUGU4.<base64(json)>.<校验>；导入同时兼容旧的 GUGU2. / GUGU3. */
+  /* 导出 / 导入存档码：GUGU5.<base64(json)>.<校验>；导入同时兼容旧的 GUGU2. / GUGU3. / GUGU4. */
   function b64encode(str) {
     if (typeof Buffer !== 'undefined') return Buffer.from(str, 'utf8').toString('base64');
     return btoa(unescape(encodeURIComponent(str)));
@@ -907,11 +1149,11 @@
   }
   function encodeSave(save) {
     var b = b64encode(JSON.stringify(save)).replace(/=+$/, '');
-    return 'GUGU4.' + b + '.' + checksum(b);
+    return 'GUGU5.' + b + '.' + checksum(b);
   }
   function decodeSave(code) {
     try {
-      var m = /^GUGU(?:2|3|4)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(String(code || '').trim());
+      var m = /^GUGU(?:2|3|4|5)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(String(code || '').trim());
       if (!m || checksum(m[1]) !== m[2]) return null;
       return sanitizeSave(JSON.parse(b64decode(m[1])));
     } catch (e) { return null; }
@@ -1080,6 +1322,9 @@
     bagItems: bagItems, autoSalvageLine: autoSalvageLine, setAutoSalvage: setAutoSalvage, dropAutoSalvaged: dropAutoSalvaged,
     powerWithEquip: powerWithEquip, previewBagItem: previewBagItem, bagTryAdd: bagTryAdd, resolveDrop: resolveDrop,
     equipFromBag: equipFromBag, toggleBagLock: toggleBagLock, toggleEquipLock: toggleEquipLock,
-    salvageBag: salvageBag, salvageJunk: salvageJunk, bagRecycleValue: bagRecycleValue
+    salvageBag: salvageBag, salvageJunk: salvageJunk, bagRecycleValue: bagRecycleValue,
+    statsWithEquip: statsWithEquip, setTiers: setTiers, ensureUids: ensureUids, setSetProtect: setSetProtect,
+    canFast: canFast, speedMul: speedMul, toggleFast: toggleFast,
+    savePreset: savePreset, clearPreset: clearPreset, presetInfo: presetInfo, applyPreset: applyPreset
   };
 })(typeof window !== 'undefined' ? window : globalThis);

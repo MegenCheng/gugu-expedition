@@ -52,6 +52,7 @@
       case 'hit': if (now - lastHit < 70) return; lastHit = now; tone(190 + Math.random() * 50, 0.05, { type: 'triangle', vol: 0.026, to: 110 }); break;
       case 'crit': if (now - lastHit < 60) return; lastHit = now; tone(780, 0.07, { type: 'square', vol: 0.03, to: 420 }); break;
       case 'skill': tone(420, 0.12, { type: 'sawtooth', vol: 0.035, to: 820 }); break;
+      case 'burst': tone(120, 0.34, { type: 'sawtooth', vol: 0.075, to: 55 }); tone(520, 0.16, { type: 'triangle', vol: 0.06, to: 1040, delay: 0.03 }); tone(1040, 0.24, { type: 'triangle', vol: 0.045, delay: 0.12 }); break;
       case 'shield': tone(520, 0.14, { type: 'sine', vol: 0.05, to: 780 }); tone(1040, 0.22, { type: 'sine', vol: 0.035, delay: 0.05 }); break;
       case 'shieldHit': tone(300, 0.06, { type: 'sine', vol: 0.035, to: 220 }); break;
       case 'buff': tone(392, 0.12, { type: 'triangle', vol: 0.045, to: 587 }); tone(587, 0.14, { type: 'triangle', vol: 0.04, delay: 0.06 }); break;

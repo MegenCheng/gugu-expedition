@@ -276,6 +276,22 @@
     $('upCost').textContent = fmt(up);
     $('btnUpLamp').disabled = sv.gold < up;
     $('btnComp').textContent = '同伴 ' + sv.companions.unlocked.length + '/' + D.COMPANIONS.length;
+    /* v1.7：灯焰爆发充能环 / 2 倍速按钮 */
+    var bb = $('btnBurst'), hb = Battle.state && Battle.state.hero;
+    if (bb && hb) {
+      var rp = Math.max(0, Math.min(1, (hb.rage || 0) / D.BURST.max));
+      bb.style.setProperty('--p', Math.round(rp * 100));
+      bb.classList.toggle('full', (hb.rage || 0) >= D.BURST.max);
+      bb.classList.toggle('charging', (hb.rage || 0) < D.BURST.max);
+    }
+    var sb = $('btnSpeed');
+    if (sb) {
+      var canF = L.canFast(sv);
+      sb.classList.toggle('hidden', !canF);
+      var sm = L.speedMul(sv);
+      sb.textContent = sm + 'x';
+      sb.classList.toggle('on', sm > 1);
+    }
     updateNav();
     syncMusic();
   }
@@ -343,9 +359,9 @@
       return { kind: 'equipped', item: item, delta: res.delta, gold: res.gold || 0, old: res.old };
     }
     if (res.action === 'bagged') {
-      return { kind: 'bagged', item: item, gold: res.gold || 0, autoSold: res.autoSold || 0, locked: res.locked };
+      return { kind: 'bagged', item: item, gold: res.gold || 0, autoSold: res.autoSold || 0, locked: res.locked, protected: !!res.protected, breakInfo: res.breakInfo || null };
     }
-    return { kind: 'salvaged', item: item, gold: res.gold || 0, bagFull: res.bagFull, locked: res.locked };
+    return { kind: 'salvaged', item: item, gold: res.gold || 0, bagFull: res.bagFull, locked: res.locked, protected: !!res.protected, breakInfo: res.breakInfo || null };
   }
 
   function doPull(times) {
@@ -354,7 +370,7 @@
     if (times === 1 && sv.oil < 1) { showToast('灯油不足，每 ' + D.OIL_REGEN_SEC + ' 秒恢复 1 点'); A.sfx('error'); return; }
     if (times > 1 && sv.oil < D.TEN_PULL_COST) { showToast('灯油不足（连开需要 ' + D.TEN_PULL_COST + ' 点）'); A.sfx('error'); return; }
     var n = times > 1 ? D.TEN_PULL_COST : 1;
-    var totalGain = 0, replaced = 0, bagged = 0, bestRar = -1, salvageTotal = 0, lastReplaced = null, lastDrop = null, lastBagged = null, inherited = 0;
+    var totalGain = 0, replaced = 0, bagged = 0, bestRar = -1, salvageTotal = 0, lastReplaced = null, lastDrop = null, lastBagged = null, inherited = 0, protectedCount = 0;
     for (var i = 0; i < n; i++) {
       sv.oil -= 1;
       var res = pullOne();
@@ -368,9 +384,10 @@
         lastReplaced = { it: item, delta: res.delta, enh: enhLv, oldGold: res.gold || 0 };
       } else if (res.kind === 'bagged') {
         bagged++;
-        lastBagged = { it: item, gold: res.gold || 0, autoSold: res.autoSold || 0 };
+        if (res.protected) protectedCount++;
+        lastBagged = { it: item, gold: res.gold || 0, autoSold: res.autoSold || 0, protected: !!res.protected, breakInfo: res.breakInfo || null };
       } else {
-        lastDrop = { it: item, gold: res.gold || 0, bagFull: res.bagFull, locked: res.locked };
+        lastDrop = { it: item, gold: res.gold || 0, bagFull: res.bagFull, locked: res.locked, protected: !!res.protected, breakInfo: res.breakInfo || null };
       }
     }
     if (times === 1) {
@@ -380,16 +397,28 @@
           ' → <span class="good">已换上　战力 +' + lastReplaced.delta + '</span>' +
           (lastReplaced.oldGold > 0 ? '，换下分解 +' + lastReplaced.oldGold + ' 金币' : ''));
       } else if (lastBagged) {
-        setTicker('开灯：' + itemTag(lastBagged.it) + ' Lv.' + lastBagged.it.ilvl + ' → <span class="good">已放入背包</span>' +
-          (lastBagged.autoSold > 0 ? '（满包自动分解 +' + lastBagged.autoSold + ' 金币）' : ''));
+        if (lastBagged.protected) {
+          var bi1 = lastBagged.breakInfo || {};
+          setTicker('开灯：' + itemTag(lastBagged.it) + ' Lv.' + lastBagged.it.ilvl + ' → <span class="good">会拆散' + (bi1.name || '') + '套（' + bi1.before + '→' + bi1.after + '），已放入背包</span>' +
+            (lastBagged.autoSold > 0 ? '（满包自动分解 +' + lastBagged.autoSold + ' 金币）' : ''));
+        } else {
+          setTicker('开灯：' + itemTag(lastBagged.it) + ' Lv.' + lastBagged.it.ilvl + ' → <span class="good">已放入背包</span>' +
+            (lastBagged.autoSold > 0 ? '（满包自动分解 +' + lastBagged.autoSold + ' 金币）' : ''));
+        }
       } else if (lastDrop) {
-        setTicker('开灯：' + itemTag(lastDrop.it) + ' Lv.' + lastDrop.it.ilvl +
-          (lastDrop.locked ? '，部位已锁定' : '，不如身上的') + ' → 分解 +' + lastDrop.gold + ' 金币' + (lastDrop.bagFull ? '（背包已满）' : ''));
+        if (lastDrop.protected) {
+          var bi2 = lastDrop.breakInfo || {};
+          setTicker('开灯：' + itemTag(lastDrop.it) + ' Lv.' + lastDrop.it.ilvl + ' → 会拆散' + (bi2.name || '') + '套（' + bi2.before + '→' + bi2.after + '），背包已满 → 分解 +' + lastDrop.gold + ' 金币');
+        } else {
+          setTicker('开灯：' + itemTag(lastDrop.it) + ' Lv.' + lastDrop.it.ilvl +
+            (lastDrop.locked ? '，部位已锁定' : '，不如身上的') + ' → 分解 +' + lastDrop.gold + ' 金币' + (lastDrop.bagFull ? '（背包已满）' : ''));
+        }
       }
     } else {
       setTicker('连开 ' + n + ' 次：换上 <b>' + replaced + '</b> 件' +
         (bestRar >= 0 ? '（最高 ' + D.RARITIES[bestRar].name + (inherited > 0 ? '，部位强化+' + inherited : '') + '）' : '') +
         (bagged > 0 ? '，入包 ' + bagged + ' 件' : '') +
+        (protectedCount > 0 ? '（套装保护 ' + protectedCount + ' 件）' : '') +
         (totalGain > 0 ? '，<span class="good">战力 +' + totalGain + '</span>' : '') +
         (salvageTotal > 0 ? '，分解 +' + salvageTotal + ' 金币' : ''));
     }
@@ -609,6 +638,31 @@
           return '<div class="cp-comp"><b>' + c.name + '</b><span>' + c.desc + '</span></div>';
         }).join('') + '</div>'
       : '<div class="cp-empty">暂无上阵同伴（首次击败第 5 关 BOSS 解锁矿工菇）</div>';
+    /* v1.7：构筑预设 3 槽 */
+    var presetCards = '';
+    for (var pi0 = 0; pi0 < D.PRESET_SLOTS; pi0++) {
+      var pinfo = L.presetInfo(sv, pi0);
+      var pSum, pActs;
+      if (pinfo.filled) {
+        var pBits = [];
+        pBits.push((pinfo.setText ? pinfo.setText + ' · ' : '') + (pinfo.itemCount ? pinfo.itemCount + ' 件装备' : '无装备'));
+        if (pinfo.skills.length) pBits.push('技能 ' + pinfo.skills.length);
+        if (pinfo.runes.length) pBits.push('符文 ' + pinfo.runes.length);
+        if (pinfo.team.length) pBits.push('同伴 ' + pinfo.team.length);
+        pSum = pBits.join(' · ') + (pinfo.missingCount ? ' <em class="cp-preset-miss">' + pinfo.missingCount + ' 件已失效</em>' : '');
+        pActs = '<button class="btn btn-primary cp-preset-btn" data-psapply="' + pi0 + '">应用</button>' +
+          '<button class="btn btn-ghost cp-preset-btn" data-pssave="' + pi0 + '">覆盖</button>' +
+          '<button class="btn btn-ghost cp-preset-btn cp-preset-clear" data-psclear="' + pi0 + '">清空</button>';
+      } else {
+        pSum = '空预设：保存当前装备、技能、符文与上阵同伴';
+        pActs = '<button class="btn btn-soft cp-preset-btn" data-pssave="' + pi0 + '">保存当前</button>';
+      }
+      presetCards += '<div class="cp-preset' + (pinfo.filled ? '' : ' empty') + '">' +
+        '<div class="cp-preset-head"><b>预设 ' + (pi0 + 1) + '</b><span>' + (pinfo.filled ? '已保存' : '未保存') + '</span></div>' +
+        '<div class="cp-preset-sum">' + pSum + '</div>' +
+        '<div class="cp-preset-acts">' + pActs + '</div></div>';
+    }
+    var presetHtml = '<div class="cp-title">构筑预设<em>3 槽 · 一键切换</em></div><div class="cp-preset-list">' + presetCards + '</div>';
     var html =
       '<div class="char-head">' +
         '<span class="char-avatar" style="background:' + (CLS_COLORS[sv.cls] || '#9aa4b2') + '">' + (artOn() ? '<img class="char-avatar-img" src="' + artOn().avatarUrl(sv.cls) + '" alt="">' : cls.name.charAt(0)) + '</span>' +
@@ -616,6 +670,7 @@
         '<div class="char-exp"><i><b style="width:' + expPct + '%"></b></i><span>' + (sv.level >= D.LEVEL_CAP ? '已满级' : '经验 ' + fmt(sv.exp) + '/' + fmt(need)) + '</span></div></div>' +
         '<div class="char-power"><em>战力</em><b>' + fmt(S.power) + '</b></div>' +
       '</div>' +
+      presetHtml +
       '<div class="cp-title">核心属性</div>' +
       '<div class="cp-grid">' +
         cell('攻击', fmt(st.atk)) + cell('生命', fmt(st.hp)) + cell('防御', fmt(st.def)) +
@@ -663,6 +718,86 @@
       for (var rbi = 0; rbi < runeBtns.length; rbi++) {
         runeBtns[rbi].onclick = function () { openRunePicker(Number(this.getAttribute('data-rnslot'))); };
       }
+      var psApply = body.querySelectorAll('[data-psapply]');
+      for (var pai = 0; pai < psApply.length; pai++) {
+        psApply[pai].onclick = function () { confirmPresetApply(Number(this.getAttribute('data-psapply'))); };
+      }
+      var psSave = body.querySelectorAll('[data-pssave]');
+      for (var psi2 = 0; psi2 < psSave.length; psi2++) {
+        psSave[psi2].onclick = function () { confirmPresetSave(Number(this.getAttribute('data-pssave'))); };
+      }
+      var psClear = body.querySelectorAll('[data-psclear]');
+      for (var pci = 0; pci < psClear.length; pci++) {
+        psClear[pci].onclick = function () { confirmPresetClear(Number(this.getAttribute('data-psclear'))); };
+      }
+    });
+  }
+
+  /* ================= v1.7：构筑预设交互 ================= */
+  function presetSummaryText(info) {
+    var bits = [];
+    if (info.itemCount) bits.push((info.setText ? info.setText + '，' : '') + info.itemCount + ' 件装备');
+    if (info.skills.length) bits.push('技能 ' + info.skills.length + ' 个');
+    if (info.runes.length) bits.push('符文 ' + info.runes.length + ' 个');
+    if (info.team.length) bits.push('同伴 ' + info.team.length + ' 只');
+    return bits.join('、') || '空配置';
+  }
+  function confirmPresetSave(idx) {
+    var ps = S.save.presets && S.save.presets[idx];
+    if (!ps) { doSavePreset(idx); return; }
+    var html = '<p>用当前装备、技能、符文和上阵同伴覆盖 <b>预设 ' + (idx + 1) + '</b>？<br><span class="cp-preset-tip">只更新这份快照，不影响当前装备与强化。</span></p>' +
+      '<div class="m-actions"><button class="btn btn-ghost" id="mCancel">取消</button><button class="btn btn-primary" id="mConfirm">覆盖保存</button></div>';
+    openModal('保存预设', html, function (body) {
+      body.querySelector('#mCancel').onclick = function () { openCharModal(); };
+      body.querySelector('#mConfirm').onclick = function () { doSavePreset(idx); };
+    });
+  }
+  function doSavePreset(idx) {
+    var r = L.savePreset(S.save, idx);
+    if (!r.ok) { showToast('保存失败'); A.sfx('error'); return; }
+    A.sfx('enh'); writeSave();
+    showToast(r.itemCount ? ('预设 ' + (idx + 1) + ' 已保存（' + r.itemCount + ' 件装备）') : ('预设 ' + (idx + 1) + ' 已保存（无装备，仅技能/符文/同伴）'), 2000);
+    openCharModal();
+  }
+  function confirmPresetApply(idx) {
+    var info = L.presetInfo(S.save, idx);
+    if (!info.filled) return;
+    var html = '<p>应用 <b>预设 ' + (idx + 1) + '</b>？<br><span class="cp-preset-tip">' + presetSummaryText(info) + '。当前未保存的配置会被替换；部位强化保留，背包里的装备会与身上互换' +
+      (info.missingCount ? '；有 ' + info.missingCount + ' 件装备已不在，将保留当前装备' : '') + '。</span></p>' +
+      '<div class="m-actions"><button class="btn btn-ghost" id="mCancel">取消</button><button class="btn btn-primary" id="mConfirm">应用预设</button></div>';
+    openModal('应用预设', html, function (body) {
+      body.querySelector('#mCancel').onclick = function () { openCharModal(); };
+      body.querySelector('#mConfirm').onclick = function () { doApplyPreset(idx); };
+    });
+  }
+  function doApplyPreset(idx) {
+    var r = L.applyPreset(S.save, idx);
+    if (!r.ok) { showToast(r.reason === 'empty' ? '这个预设还是空的' : '预设无法应用'); A.sfx('error'); openCharModal(); return; }
+    applyStats({ healDelta: true });
+    if (Battle.state && Battle.state.hero) Battle.state.hero.castLock = Math.max(Battle.state.hero.castLock || 0, 0.25);
+    A.sfx('equip'); writeSave(); renderAll();
+    var msg = '已应用预设 ' + (idx + 1);
+    if (r.swapped.length) msg += '（换上 ' + r.swapped.length + ' 件）';
+    if (r.missing.length) {
+      var names = r.missing.map(function (k) { return (D.SLOT_BY_KEY[k] || { name: k }).name; }).join('、');
+      msg += '，' + names + ' 的装备已不在，保留当前装备';
+    }
+    showToast(msg, 2800);
+    openCharModal();
+  }
+  function confirmPresetClear(idx) {
+    var info = L.presetInfo(S.save, idx);
+    if (!info.filled) return;
+    var html = '<p>清空 <b>预设 ' + (idx + 1) + '</b>？<br><span class="cp-preset-tip">只删除这份快照，不影响当前装备、技能、符文和同伴。</span></p>' +
+      '<div class="m-actions"><button class="btn btn-ghost" id="mCancel">取消</button><button class="btn btn-primary" id="mConfirm" style="background:linear-gradient(180deg,#ff7a6a,#e8503d);box-shadow:0 3px 0 #b23a2a">确认清空</button></div>';
+    openModal('清空预设', html, function (body) {
+      body.querySelector('#mCancel').onclick = function () { openCharModal(); };
+      body.querySelector('#mConfirm').onclick = function () {
+        L.clearPreset(S.save, idx);
+        A.sfx('lock'); writeSave();
+        showToast('预设 ' + (idx + 1) + ' 已清空', 1600);
+        openCharModal();
+      };
     });
   }
 
@@ -1121,6 +1256,12 @@
       html += '<button class="bag-chip' + (auto === o[0] ? ' on' : '') + '" data-autosv="' + o[0] + '">' + o[1] + '</button>';
     });
     html += '</div>';
+    /* v1.7：套装保护开关 */
+    var protectOn = sv.setProtect !== false;
+    html += '<div class="bag-auto bag-protect"><span>套装保护</span>' +
+      '<button class="bag-chip' + (protectOn ? ' on' : '') + '" data-setprotect="1">开</button>' +
+      '<button class="bag-chip' + (!protectOn ? ' on' : '') + '" data-setprotect="0">关</button></div>';
+    html += '<div class="bag-protect-tip">开启后，会拆散 2 / 4 / 6 件套的更高战力掉落不会自动换上，而是放入背包，可在背包里手动装备。默认开启。</div>';
     html += '<div class="m-actions m-sticky"><button class="btn btn-soft" id="btnSalvageJunk">一键分解更差的</button><button class="btn btn-ghost" id="mOk">关闭</button></div>';
     openModal('背包', html, function (body) {
       body.querySelector('#mOk').onclick = closeModal;
@@ -1140,6 +1281,13 @@
         var lbl = ''; for (var j = 0; j < AUTO_SALVAGE_OPTS.length; j++) if (AUTO_SALVAGE_OPTS[j][0] === v) lbl = AUTO_SALVAGE_OPTS[j][1];
         A.sfx('enh'); writeSave();
         openBagModal('开灯自动分解线已设为「' + lbl + '」');
+      };
+      var bp = body.querySelectorAll('[data-setprotect]');
+      for (i = 0; i < bp.length; i++) bp[i].onclick = function () {
+        var on = this.getAttribute('data-setprotect') === '1';
+        L.setSetProtect(S.save, on);
+        A.sfx('enh'); writeSave();
+        openBagModal(on ? '套装保护已<b>开启</b>：会拆散套装的更高战力掉落将放入背包' : '套装保护已<b>关闭</b>：恢复按战力自动换装');
       };
       body.querySelector('#btnSalvageJunk').onclick = openSalvageJunkConfirm;
       var upBtn = body.querySelector('#btnBagUp');
@@ -1213,11 +1361,11 @@
       '<textarea class="set-area" id="expArea" readonly></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnCopy">复制存档码</button></div></div>' +
       '<div class="set-block"><div class="set-label"><span>导入存档码（会覆盖当前进度）</span></div>' +
-      '<textarea class="set-area" id="impArea" placeholder="把 GUGU4. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. 也兼容）"></textarea>' +
+      '<textarea class="set-area" id="impArea" placeholder="把 GUGU5. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. / GUGU4. 也兼容）"></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.6.0 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v1.7.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeSave(S.save);
@@ -1276,6 +1424,7 @@
     S.save = obj;
     L.autoFillSkills(S.save);
     L.autoFillRunes(S.save);
+    if (!L.canFast(S.save)) S.save.fast = false;
     S.save.lastTime = Date.now(); S.save.oilTs = Date.now();
     S.stats = L.computeStats(S.save);
     S.power = L.power(S.stats);
@@ -1376,9 +1525,11 @@
     if (cleared > sv.cleared) sv.cleared = cleared;
     var newly = L.unlockCheck(sv);
     var toastMsg = '';
-    /* 通关第 60 关：第 3 个同伴位 */
+    /* 通关第 60 关：第 3 个同伴位；通关第 10 关：解锁 2 倍速 */
     var teamMsg = '';
     if (prevCleared < D.TEAM_SLOTS_UNLOCK && cleared >= D.TEAM_SLOTS_UNLOCK) teamMsg = '解锁第 3 个同伴位（最多上阵 3 只）';
+    var speedMsg = '';
+    if (prevCleared < D.SPEED2_UNLOCK_CLEARED && cleared >= D.SPEED2_UNLOCK_CLEARED) speedMsg = '解锁 2 倍速战斗（左上角切换）';
     if (newly.length) {
       A.sfx('unlock');
       var names = newly.map(function (k) { return D.COMPANION_BY_KEY[k].name; }).join('、');
@@ -1388,6 +1539,10 @@
       A.sfx('unlock');
       showToast(teamMsg, 2400);
       setTicker('<b>' + teamMsg + '</b>，去同伴弹窗安排队伍吧');
+    } else if (speedMsg) {
+      A.sfx('unlock');
+      showToast(speedMsg, 2400);
+      setTicker('<b>' + speedMsg + '</b>，战斗节奏更快了');
     }
     /* 无尽塔每 10 层首通里程碑奖励 */
     var tm = L.towerMilestoneReward(cleared);
@@ -1428,6 +1583,19 @@
     root.addEventListener('pointerdown', function () { A.unlock(); }, { passive: true });
     $('btnEvolve').addEventListener('click', openEvolveModal);
     $('btnSettings').addEventListener('click', openSettingsModal);
+    $('btnBurst').addEventListener('click', function () {
+      A.unlock();
+      if (!Battle.burst || !Battle.burst()) { showToast('附近没有敌人，灯焰已蓄满待发', 1400); return; }
+      var b = $('btnBurst'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
+      renderHud();
+    });
+    $('btnSpeed').addEventListener('click', function () {
+      A.unlock();
+      if (!L.canFast(S.save)) return;
+      var on = L.toggleFast(S.save);
+      A.sfx('enh'); writeSave(); renderHud();
+      showToast(on ? '战斗速度：2x' : '战斗速度：1x', 1300);
+    });
     $('coachNext').addEventListener('click', guideNext);
     $('coachSkip').addEventListener('click', function () {
       S.save.guideStep = GUIDE.length; writeSave(); $('coach').classList.add('hidden');
@@ -1457,7 +1625,7 @@
     if (!lastTs) lastTs = now;
     var dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
     lastTs = now;
-    Battle.update(dt);
+    Battle.update(dt * L.speedMul(S.save)); /* v1.7：2 倍速只缩放战斗时钟（资源恢复/存档节流仍用真实 dt） */
     Battle.render();
     recoverTimed();
     hudAcc += dt;

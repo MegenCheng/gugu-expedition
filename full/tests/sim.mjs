@@ -26,7 +26,39 @@ const PREF = { novice: 'warrior', warrior: 'berserker', mage: 'elementalist', ar
 const save = L.newSave(0);
 save.oil = 30; save.oilTs = 0;
 let stats = L.computeStats(save), pw = L.power(stats);
-const hero = { hp: stats.hp, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, dead: 0 };
+const hero = { hp: stats.hp, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, dead: 0, rage: 0, rageAuto: 0 };
+const BURST_ON = process.env.BURST !== '0';
+let burstGuard = false, burstCasts = 0;
+function gainRage(n) {
+  if (!BURST_ON || burstGuard || hero.rage >= D.BURST.max) return;
+  hero.rage = Math.min(D.BURST.max, hero.rage + n);
+  if (hero.rage >= D.BURST.max) hero.rageAuto = 0;
+}
+function castBurstSim() {
+  const al = alive();
+  if (!al.length) return false;
+  const bf = buffNow();
+  const atkNow = stats.atk * (1 + (bf ? bf.atk : 0));
+  const cc = critChanceNow();
+  hero.rage = 0; hero.rageAuto = 0;
+  burstGuard = true;
+  let total = 0;
+  for (const e of al.slice()) {
+    if (e.dead) continue;
+    const crit = rng() < cc;
+    const dmg = atkNow * D.BURST.mult * stats.skillDmg * (0.95 + rng() * 0.1) * (crit ? stats.critMult : 1) * (e.isBoss ? stats.bossDmg : 1);
+    total += dmgEnemy(e, dmg);
+  }
+  burstGuard = false;
+  if (total > 0) {
+    const ls = stats.lifesteal + (bf ? bf.lifesteal : 0);
+    if (ls > 0) hero.hp = Math.min(stats.hp, hero.hp + total * ls);
+  }
+  if (D.BURST.resetCd) for (let i = 0; i < D.SKILL_SLOT_MAX; i++) hero.skillTimers[i] = 0;
+  hero.castLock = Math.max(hero.castLock || 0, 0.25);
+  burstCasts++;
+  return true;
+}
 let enemies = [], spawnIdx = 0, spawnTimer = 0.5;
 let now = 0, pulls = 0, deaths = 0;
 const events = [];
@@ -167,6 +199,7 @@ function dmgEnemy(e, dmg) {
 }
 function kill(e) {
   e.dead = true;
+  gainRage(D.BURST.gainKill);
   save.gold += Math.round(e.gold * stats.goldMul);
   save.kills = Math.min(D.ENEMIES_PER_STAGE, save.kills + 1);
   hero.hp = Math.min(stats.hp, hero.hp + Math.round(stats.hp * (e.isBoss ? 0.12 : 0.04)));
@@ -191,6 +224,7 @@ function clearStage() {
 }
 function revive() {
   hero.hp = stats.hp; hero.atkTimer = 0.3; hero.castLock = 0; hero.shield = 0; hero.shieldMax = 0; hero.shieldT = 0; hero.buff = null;
+  hero.rage = 0; hero.rageAuto = 0;
   for (let i = 0; i < D.SKILL_SLOT_MAX; i++) hero.skillTimers[i] = Math.max(hero.skillTimers[i] || 0, 1.2 + 0.3 * i);
   for (const e of enemies) {
     if (e.dead) continue;
@@ -260,6 +294,13 @@ function tick(dt) {
     if (!last || last.x < W - 48) { spawn(); spawnTimer = 0.7; }
   }
   const t = nearest();
+  /* 灯焰满槽自动释放（与 game.js 同规则：有存活敌人计时、autoDelay 秒后放） */
+  if (BURST_ON && hero.rage >= D.BURST.max) {
+    if (alive().length) {
+      hero.rageAuto += dt;
+      if (hero.rageAuto >= D.BURST.autoDelay) castBurstSim();
+    }
+  }
   const bfA = buffNow();
   const spdNow = stats.spd * (1 + (bfA ? bfA.spd : 0));
   hero.atkTimer -= dt;
@@ -269,6 +310,7 @@ function tick(dt) {
     const atkNow = stats.atk * (1 + (bfA ? bfA.atk : 0));
     const dmg = atkNow * (0.92 + rng() * 0.16) * (crit ? stats.critMult : 1) * (t.isBoss ? stats.bossDmg : 1);
     const dealt = dmgEnemy(t, dmg);
+    gainRage(D.BURST.gainHit);
     const lsNow = stats.lifesteal + (bfA ? bfA.lifesteal : 0);
     if (lsNow > 0 && dealt > 0) hero.hp = Math.min(stats.hp, hero.hp + dealt * lsNow);
   } else if (!t && hero.atkTimer < 0.12) hero.atkTimer = 0.12;
@@ -281,6 +323,7 @@ function tick(dt) {
       if (castSkillSim(es.skill)) {
         hero.skillTimers[es.slot] = es.skill.cd * stats.skillCd * 1; /* 与实战一致：冷却乘技能冷却缩减 */
         hero.castLock = 0.22;
+        gainRage(D.BURST.gainSkill);
         break;
       }
     }
@@ -349,4 +392,4 @@ for (const s of [5, 10, 15, 20, 25, 40, 60, 80, 100, 120, 140, 160]) {
 }
 console.log(`  等级 10: ${levelTime[10] !== undefined ? (levelTime[10] / 60).toFixed(1) + ' 分钟' : '未达到'}；等级 25: ${levelTime[25] !== undefined ? (levelTime[25] / 3600).toFixed(2) + ' 小时' : '未达到'}`);
 console.log(`\n事件：\n  ` + (events.length ? events.join('\n  ') : '无'));
-console.log(`\n总开灯次数: ${pulls}，死亡次数: ${deaths}，结束关卡: ${save.stage}`);
+console.log(`\n总开灯次数: ${pulls}，死亡次数: ${deaths}，灯焰爆发: ${burstCasts} 次，结束关卡: ${save.stage}`);

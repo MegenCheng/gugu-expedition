@@ -146,7 +146,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
     }
   };
   const s = L.sanitizeSave(v1, 1700000000000);
-  ok(s.v === 4 && s.stage === 7 && s.gold === 321 && s.lampLv === 4, 'v1 core fields kept (v4)');
+  ok(s.v === 5 && s.stage === 7 && s.gold === 321 && s.lampLv === 4, 'v1 core fields kept (v5)');
   ok(s.equipped.weapon && s.equipped.weapon.rar === 3 && s.equipped.weapon.lock === 0, 'v1 item kept, enh stripped from item');
   ok(s.slotEnh.weapon === 2 && s.slotEnh.armor === 1 && s.slotEnh.boots === 0, 'v1 enhance migrated to slotEnh');
   ok(s.equipped.necklace === null && s.equipped.ring === null, 'new slots empty');
@@ -156,14 +156,14 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(s.bag && s.bag.items.length === 0 && s.bag.autoSalvage === D.AUTO_SALVAGE_DEFAULT, 'v1 gets empty bag');
 
   const code = L.encodeSave(s);
-  ok(code.startsWith('GUGU4.'), 'code prefix GUGU4');
+  ok(code.startsWith('GUGU5.'), 'code prefix GUGU5');
   const back = L.decodeSave(code);
   ok(back && back.stage === 7 && back.slotEnh.weapon === 2, 'roundtrip keeps slotEnh');
   const legacy = L.decodeSave('GUGU2.' + code.slice(6));
-  ok(legacy && legacy.v === 4 && legacy.stage === 7 && legacy.slotEnh.weapon === 2, 'GUGU2 code imports and migrates');
+  ok(legacy && legacy.v === 5 && legacy.stage === 7 && legacy.slotEnh.weapon === 2, 'GUGU2 code imports and migrates');
   ok(L.decodeSave(code.slice(0, -2) + '00') === null, 'bad checksum rejected');
   ok(L.decodeSave('hello') === null, 'garbage rejected');
-  ok(L.decodeSave(L.encodeSave(L.newSave(5))).v === 4, 'fresh save roundtrip v4');
+  ok(L.decodeSave(L.encodeSave(L.newSave(5))).v === 5, 'fresh save roundtrip v5');
 
   const bad = L.sanitizeSave({ stage: -5, gold: 'abc', lampLv: 0, cls: 'nope', equipped: { weapon: { rar: 99, ilvl: -1, enh: 'x' } } });
   ok(bad.stage === 1 && bad.gold === 0 && bad.lampLv === 1 && bad.cls === 'novice', 'sanitize clamps garbage');
@@ -662,7 +662,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
 
   const code = L.encodeSave(s);
   const back = L.decodeSave(code);
-  ok(back && back.v === 4 && back.slotEnh.weapon === 9 && back.skills.join('|') === 'firestorm|meteor|iceshield', 'export/import keeps enh & skills');
+  ok(back && back.v === 5 && back.slotEnh.weapon === 9 && back.skills.join('|') === 'firestorm|meteor|iceshield', 'export/import keeps enh & skills');
   ok(back.bag.items.length === D.BAG_SIZE && back.bag.autoSalvage === 2 && back.bag.items[0].lock === 0 && back.bag.items[1].lock === 1, 'export/import keeps bag & locks');
   ok(back.equipped.weapon.lock === 1, 'export/import keeps equipped lock');
 }
@@ -916,17 +916,225 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   /* v3 导出码可导入：GUGU3→接受；带 v3 字段迁移 */
   const fresh = L.newSave(5);
   const c4 = L.encodeSave(fresh);
-  ok(c4.startsWith('GUGU4.'), 'export prefix GUGU4');
+  ok(c4.startsWith('GUGU5.'), 'export prefix GUGU5');
   const as3 = L.decodeSave('GUGU3.' + c4.slice(6));
   const as2 = L.decodeSave('GUGU2.' + c4.slice(6));
-  ok(as3 && as3.v === 4 && as2 && as2.v === 4, 'GUGU3/GUGU2 codes still decode to v4');
+  ok(as3 && as3.v === 5 && as2 && as2.v === 5, 'GUGU3/GUGU2 codes still decode to v5');
   const v3raw = { v: 3, stage: 8, gold: 123, cls: 'warrior', level: 26, cleared: 20, guideStep: 3, flags: { myth: true },
     equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 12, set: 1, affixes: [], lock: 0 } },
     bag: { autoSalvage: 1, items: [] }, skills: ['smash', 'whirl', ''], slotEnh: { weapon: 4 } };
   const mig = L.sanitizeSave(v3raw, 1000);
-  ok(mig.v === 4 && mig.bag.cap === 0 && mig.runes.join('|') === 'keen||' && mig.guideStep === 4, 'v3 save migrates: bag cap 0, 1 auto-filled rune slot at Lv26, skip new guide', mig.runes);
+  ok(mig.v === 5 && mig.bag.cap === 0 && mig.runes.join('|') === 'keen||' && mig.guideStep === 4, 'v3 save migrates: bag cap 0, 1 auto-filled rune slot at Lv26, skip new guide', mig.runes);
   ok(mig.equipped.weapon.set === 1 && mig.flags.setFire6 === false && mig.music === true, 'v3 save keeps set:1, new flags/music defaults');
   ok(Array.isArray(mig.runes) && mig.runes[0] && mig.runes[1] === '' && mig.runes[2] === '', 'v3 Lv26 gets 1 auto-filled rune slot');
+}
+
+
+// ================= v1.7 单测 =================
+// 33) 装备 uid
+{
+  const s = L.newSave(1000);
+  s.equipped.weapon = { slot: 'weapon', rar: 3, ilvl: 5, set: 0, affixes: [], lock: 0 };
+  s.bag.items = [{ slot: 'helmet', rar: 2, ilvl: 3, set: 0, affixes: [], lock: 0 }, { slot: 'ring', rar: 2, ilvl: 3, set: 0, affixes: [], lock: 0, uid: 1 }];
+  L.ensureUids(s);
+  const uids = [s.equipped.weapon.uid, s.bag.items[0].uid, s.bag.items[1].uid];
+  ok(uids.every(u => u > 0), 'ensureUids assigns positive uid');
+  ok(new Set(uids).size === 3, 'ensureUids dedupes');
+  const next1 = s.nextUid;
+  L.ensureUids(s);
+  ok(s.nextUid === next1 && s.equipped.weapon.uid === uids[0], 'ensureUids idempotent');
+  const back = L.decodeSave(L.encodeSave(s));
+  ok(back.equipped.weapon.uid === uids[0] && back.nextUid >= next1, 'export/import keeps uid & nextUid');
+  const s2 = L.newSave(1000);
+  const dropped = { slot: 'weapon', rar: 3, ilvl: 5, set: 0, affixes: [], lock: 0 };
+  L.resolveDrop(s2, dropped);
+  ok(dropped.uid > 0 && s2.nextUid > dropped.uid, 'resolveDrop assigns uid to new drop');
+}
+
+// 34) 套装保护
+{
+  const mk = (slot, rar, ilvl, extra) => Object.assign({ slot, rar, ilvl: ilvl || 1, set: 0, affixes: [], lock: 0 }, extra || {});
+  const s = L.newSave(1000);
+  ok(s.setProtect === true, 'newSave defaults setProtect on');
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s.equipped[k] = mk(k, 2, 5, { set: 1 }); });
+  const curP = L.power(L.computeStats(s));
+  const breaker = mk('weapon', 5, 30);
+  ok(L.power(L.statsWithEquip(s, 'weapon', breaker)) > curP, 'setup: non-set piece has higher raw power than 4-set');
+  const r = L.resolveDrop(s, breaker);
+  ok(r.protected === true && r.action === 'bagged' && r.bagged, 'set protection blocks auto-equip and bags item');
+  ok(s.equipped.weapon.set === 1 && s.equipped.weapon.rar === 2, 'equipped piece unchanged when protected');
+  ok(s.bag.items.length === 1 && s.bag.items[0].uid === breaker.uid, 'protected item stored in bag');
+  ok(r.breakInfo && r.breakInfo.setId === 1 && r.breakInfo.before === 4 && r.breakInfo.after === 2, 'breakInfo reports tier drop 4→2');
+  ok(L.setTiers(L.computeStats(s))[1] === 4, 'setTiers returns 4 for 4 pieces');
+
+  const s2 = L.newSave(1000);
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s2.equipped[k] = mk(k, 2, 5, { set: 1 }); });
+  const good = mk('weapon', 5, 30, { set: 1 });
+  const r2 = L.resolveDrop(s2, good);
+  ok(r2.action === 'equipped' && r2.protected === false && s2.equipped.weapon === good, 'same-set upgrade still auto-equips');
+
+  const s3 = L.newSave(1000);
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s3.equipped[k] = mk(k, 2, 5, { set: 1 }); });
+  ok(L.setSetProtect(s3, false) === false, 'setSetProtect off');
+  const r3 = L.resolveDrop(s3, mk('weapon', 5, 30));
+  ok(r3.action === 'equipped' && s3.equipped.weapon.rar === 5, 'protection off restores old auto-equip');
+  ok(L.setSetProtect(s3, true) === true, 'setSetProtect on');
+
+  const s4 = L.newSave(1000);
+  s4.equipped.weapon = mk('weapon', 2, 5, { set: 2 }); s4.equipped.helmet = mk('helmet', 2, 5, { set: 2 });
+  const r4 = L.resolveDrop(s4, mk('weapon', 5, 30));
+  ok(r4.protected && r4.breakInfo.before === 2 && r4.breakInfo.after === 0 && s4.bag.items.length === 1, '2-piece set protected from 2→0 break');
+
+  const s5 = L.newSave(1000);
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s5.equipped[k] = mk(k, 2, 5, { set: 1, lock: k === 'weapon' ? 1 : 0 }); });
+  const r5 = L.resolveDrop(s5, mk('weapon', 5, 30));
+  ok(r5.action === 'bagged' && r5.locked === true && r5.protected === false, 'slot lock takes precedence over set protection');
+
+  const s6 = L.newSave(1000);
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s6.equipped[k] = mk(k, 2, 5, { set: 1 }); });
+  s6.bag.items = [mk('weapon', 5, 30)];
+  const eq6 = L.equipFromBag(s6, 0);
+  ok(eq6.ok && s6.equipped.weapon.rar === 5 && s6.bag.items.length === 1, 'manual equip can still break a set');
+
+  const s7 = L.newSave(1000);
+  ['weapon', 'helmet', 'armor', 'boots'].forEach(k => { s7.equipped[k] = mk(k, 2, 5, { set: 1 }); });
+  for (let i = 0; i < D.BAG_SIZE; i++) s7.bag.items.push(mk('ring', 5, 60, { lock: 1 }));
+  const g7 = s7.gold;
+  const r7 = L.resolveDrop(s7, mk('weapon', 5, 30));
+  ok(r7.protected === true && r7.action === 'salvaged' && r7.bagFull === true && s7.gold > g7, 'protected item salvaged when bag full & all locked');
+}
+
+// 35) 构筑预设
+{
+  const mk = (slot, rar, ilvl, extra) => Object.assign({ slot, rar, ilvl: ilvl || 1, set: 0, affixes: [], lock: 0 }, extra || {});
+  const base = () => {
+    const s = L.newSave(1000);
+    s.level = 30; s.cls = 'warrior'; s.cleared = 60;
+    s.slotEnh = { weapon: 5, helmet: 2, armor: 0, boots: 0, necklace: 0, ring: 0 };
+    s.equipped.weapon = mk('weapon', 3, 10, { set: 1 });
+    s.equipped.helmet = mk('helmet', 3, 10, { set: 1 });
+    s.equipped.armor = mk('armor', 2, 8);
+    s.bag.items = [mk('weapon', 2, 5), mk('helmet', 2, 5)];
+    s.skills = ['whirl', 'warcry', ''];
+    s.runes = ['keen', 'tough', ''];
+    s.companions.unlocked = ['miner', 'sprite', 'fox'];
+    s.companions.team = ['miner', 'sprite'];
+    L.ensureUids(s);
+    return s;
+  };
+  const s = base();
+  ok(L.applyPreset(s, 0).ok === false, 'applyPreset rejects empty slot');
+  const sp = L.savePreset(s, 0);
+  ok(sp.ok && sp.itemCount === 3 && s.presets[0] && s.presets[0].items.weapon.uid === s.equipped.weapon.uid, 'savePreset snapshots equipped with uid');
+  ok(s.presets[0].skills.join('|') === 'whirl|warcry|' && s.presets[0].runes[0] === 'keen' && s.presets[0].team.join('|') === 'miner|sprite', 'savePreset snapshots skills/runes/team');
+  s.presets[0].items.weapon.rar = 0; /* 修改快照不应影响当前装备（深拷贝） */
+  ok(s.equipped.weapon.rar === 3, 'preset snapshot is a deep copy');
+  s.presets[0].items.weapon.rar = 3;
+
+  L.equipFromBag(s, 0);
+  ok(s.equipped.weapon.rar === 2, 'setup: equipped weaker bag weapon');
+  s.bag.items.push(s.equipped.armor); s.equipped.armor = mk('armor', 5, 30);
+  L.ensureUids(s);
+  L.equipSkill(s, 0, 'shieldbash');
+  L.equipRune(s, 0, 'lethal');
+  L.toggleTeam(s, 'sprite'); L.toggleTeam(s, 'fox');
+  const bagBefore = s.bag.items.length;
+  const r = L.applyPreset(s, 0);
+  ok(r.ok && r.swapped.indexOf('weapon') >= 0 && r.swapped.indexOf('armor') >= 0 && r.missing.length === 0, 'applyPreset swaps changed slots back');
+  ok(s.equipped.weapon.rar === 3 && s.equipped.armor.rar === 2, 'applyPreset restores snapshot equipment');
+  ok(s.slotEnh.weapon === 5 && s.slotEnh.helmet === 2, 'applyPreset keeps slot enhancement');
+  ok(s.bag.items.length === bagBefore, 'applyPreset keeps net bag count unchanged');
+  ok(s.skills[0] === 'whirl' && s.skills[1] === 'warcry', 'applyPreset restores skills');
+  ok(s.runes[0] === 'keen' && s.runes[1] === 'tough', 'applyPreset restores runes');
+  ok(s.companions.team.join('|') === 'miner|sprite', 'applyPreset restores team');
+  const rAgain = L.applyPreset(s, 0);
+  ok(rAgain.ok && rAgain.swapped.length === 0 && rAgain.skillsChanged === false && rAgain.runesChanged === false && rAgain.teamChanged === false, 'applyPreset idempotent');
+  const info = L.presetInfo(s, 0);
+  ok(info.filled && info.itemCount === 3 && info.missingCount === 0 && info.setText.indexOf('菇菇 2') >= 0, 'presetInfo summary');
+
+  const s2 = base();
+  L.savePreset(s2, 1);
+  const wuid = s2.equipped.weapon.uid;
+  L.equipFromBag(s2, 0);
+  const wi = s2.bag.items.findIndex(it => it.uid === wuid);
+  ok(wi >= 0, 'setup: snapshot weapon now in bag');
+  L.salvageBag(s2, wi);
+  const r2 = L.applyPreset(s2, 1);
+  ok(r2.ok && r2.missing.indexOf('weapon') >= 0 && r2.missingItems.length === 1, 'missing snapshot item reported');
+  ok(s2.equipped.weapon.rar === 2, 'missing slot keeps current equipment');
+  ok(L.presetInfo(s2, 1).missingCount === 1, 'presetInfo reports missing count');
+
+  const s3 = base();
+  s3.cls = 'mage'; s3.skills = ['meteor', 'iceshield', ''];
+  L.savePreset(s3, 0);
+  s3.cls = 'warrior';
+  const r3 = L.applyPreset(s3, 0);
+  ok(r3.ok && s3.skills[0] === 'whirl' && s3.skills[1] === 'warcry' && s3.skills.every(k => k !== 'meteor'), 'class change filters preset skills & auto-fills');
+
+  const s4 = base();
+  s4.runes = ['keen', 'tough', '']; L.savePreset(s4, 0);
+  s4.level = 10;
+  const r4 = L.applyPreset(s4, 0);
+  ok(r4.runesChanged === true && s4.runes.every(k => k === ''), 'rune slots above current level are dropped');
+
+  const s5 = base();
+  s5.companions.team = ['miner', 'sprite', 'fox'];
+  L.savePreset(s5, 0);
+  s5.companions.unlocked = ['miner']; s5.companions.team = ['miner'];
+  const r5 = L.applyPreset(s5, 0);
+  ok(r5.ok && s5.companions.team.join('|') === 'miner', 'team preset filtered by current unlocked');
+  s5.companions.unlocked = ['miner', 'sprite', 'fox']; s5.cleared = 5;
+  L.applyPreset(s5, 0);
+  ok(s5.companions.team.join('|') === 'miner|sprite', 'team preset capped at teamSize');
+
+  const s6 = base(); L.savePreset(s6, 2);
+  ok(L.clearPreset(s6, 2) === true && s6.presets[2] === null && L.clearPreset(s6, 2) === false, 'clearPreset');
+  ok(s6.equipped.weapon && s6.equipped.helmet && s6.skills[0] === 'whirl', 'clearPreset keeps current setup');
+  ok(L.clearPreset(s6, 9) === false && L.savePreset(s6, 9).ok === false && L.applyPreset(s6, 9).ok === false, 'preset index bounds checked');
+}
+
+// 36) 存档 v5 / 旧档迁移 / GUGU 码兼容
+{
+  const raw = { v: 4, cleared: 20, gold: 500, level: 22, cls: 'warrior', sound: true,
+    equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 10, set: 1, affixes: [], lock: 0 }, helmet: { slot: 'helmet', rar: 2, ilvl: 8, set: 0, affixes: [], lock: 0 } },
+    bag: { autoSalvage: 1, items: [{ slot: 'boots', rar: 2, ilvl: 6, set: 0, affixes: [], lock: 0 }] },
+    skills: ['whirl', 'warcry', ''], runes: ['keen', 'tough', ''] };
+  const s = L.sanitizeSave(raw, 1000);
+  ok(s.v === 5 && s.setProtect === true && s.fast === false && Array.isArray(s.presets) && s.presets.length === 3 && s.presets.every(p => p === null), 'v4 save migrates to v5 defaults');
+  const uids = [s.equipped.weapon.uid, s.equipped.helmet.uid, s.bag.items[0].uid];
+  ok(uids.every(u => u > 0) && new Set(uids).size === 3 && s.nextUid > Math.max(...uids), 'v4 save assigns unique uids');
+  const sNo = L.sanitizeSave({ v: 4, level: 22, cleared: 20, setProtect: false, fast: true, equipped: raw.equipped, bag: raw.bag }, 1000);
+  ok(sNo.setProtect === false && sNo.fast === true, 'explicit setProtect/fast kept (fast unlocked at cleared 20)');
+  ok(L.sanitizeSave({ v: 4, level: 22, cleared: 3, fast: true }, 1000).fast === false, 'fast forced off below unlock threshold');
+
+  const full = L.sanitizeSave(raw, 1000);
+  L.savePreset(full, 0);
+  full.fast = true; full.setProtect = false;
+  const code = L.encodeSave(full);
+  ok(code.startsWith('GUGU5.'), 'encode prefix GUGU5');
+  const back = L.decodeSave(code);
+  ok(back.v === 5 && back.fast === true && back.setProtect === false, 'GUGU5 roundtrip keeps switches');
+  ok(back.presets[0] && back.presets[0].items.weapon && back.presets[0].items.weapon.uid === full.equipped.weapon.uid, 'GUGU5 roundtrip keeps preset & uid');
+  ok(back.equipped.weapon.uid === full.equipped.weapon.uid && back.bag.items[0].uid === full.bag.items[0].uid, 'GUGU5 roundtrip keeps item uids');
+  const as4 = L.decodeSave('GUGU4.' + code.slice(6));
+  const as3 = L.decodeSave('GUGU3.' + code.slice(6));
+  ok(as4 && as4.v === 5 && as4.presets[0] && as4.presets[0].items.weapon && as3 && as3.v === 5, 'GUGU4/GUGU3 codes import into v5');
+  ok(L.decodeSave('GUGU1.' + code.slice(6)) === null, 'GUGU1 prefix rejected');
+  const sBad = L.sanitizeSave({ v: 5, presets: [{ items: { weapon: { slot: 'weapon', rar: 99, ilvl: -3, uid: 0, set: 0 } }, skills: 'x', runes: 5, team: ['nope', 'miner'] }, 'bad', null] }, 1000);
+  ok(sBad.presets[0] && Object.keys(sBad.presets[0].items).length === 0 && sBad.presets[0].team.join('|') === 'miner' && sBad.presets[1] === null && sBad.presets[2] === null, 'sanitize cleans malformed presets');
+}
+
+// 37) 2 倍速接口
+{
+  const s = L.newSave(1000);
+  ok(L.canFast(s) === false && L.speedMul(s) === 1, 'fast locked at cleared 0');
+  ok(L.toggleFast(s) === false && s.fast === false, 'toggleFast no-op when locked');
+  s.fast = true;
+  ok(L.speedMul(s) === 1, 'speedMul ignores fast when locked');
+  s.cleared = D.SPEED2_UNLOCK_CLEARED;
+  ok(L.canFast(s) === true && L.speedMul(s) === 2, 'fast unlocked at cleared 10');
+  ok(L.toggleFast(s) === false && s.fast === false && L.speedMul(s) === 1, 'toggleFast turns off');
+  ok(L.toggleFast(s) === true && s.fast === true && L.speedMul(s) === 2, 'toggleFast turns on');
 }
 
 console.log(`\n单元测试：${pass} 通过，${fail} 失败`);

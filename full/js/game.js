@@ -24,8 +24,9 @@
     enemies: [], shots: [], parts: [], nums: [], fx: [],
     spawnIdx: 0, spawnTimer: 0.6, phase: 'fight', phaseT: 0,
     shake: 0, banner: null, time: 0, heroDeaths: 0,
-    hero: { x: 64, hp: 100, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, castPose: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, lunge: 0, spin: 0, hurt: 0, dead: 0 }
+    hero: { x: 64, hp: 100, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, castPose: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, lunge: 0, spin: 0, hurt: 0, dead: 0, rage: 0, rageAuto: 0 }
   };
+  var burstGuard = false; /* 灯焰爆发结算期间不充能（防止击杀/伤害回充递归） */
   function heroX() { return Math.max(50, 64 * V.scale); }
   /* 当前生效的自身增益（攻/速/吸血/减伤） */
   function liveBuff() { var b = B.hero.buff; return b && b.t > 0 ? b : null; }
@@ -44,6 +45,7 @@
     var h = B.hero, sv = save();
     h.hp = stats().hp; h.dead = 0; h.spin = 0; h.lunge = 0; h.hurt = 0; h.atkTimer = 0.3;
     h.skillTimers = [0.7, 1.3, 1.9]; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
+    h.rage = 0; h.rageAuto = 0; burstGuard = false;
     B.enemies = []; B.shots = []; B.parts = []; B.nums = []; B.fx = [];
     B.spawnIdx = sv.kills; B.spawnTimer = 0.6; B.phase = 'fight'; B.phaseT = 0;
     B.banner = null; B.shake = 0; B.heroDeaths = 0;
@@ -56,6 +58,7 @@
     B.phase = 'fight';
     var h = B.hero;
     h.hp = stats().hp; h.dead = 0; h.atkTimer = 0.3; h.hurt = 0.4; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
+    h.rage = 0; h.rageAuto = 0;
     if (!Array.isArray(h.skillTimers)) h.skillTimers = [0.7, 1.3, 1.9];
     for (var si = 0; si < D.SKILL_SLOT_MAX; si++) h.skillTimers[si] = Math.max(h.skillTimers[si] || 0, 1.2 + 0.3 * si);
     B.shots = [];
@@ -112,19 +115,28 @@
     }
   }
 
+  /* 灯焰能量：命中/施放/击杀累积；爆发自身与灼烧/反伤不回充 */
+  function gainRage(n) {
+    if (burstGuard || B.phase !== 'fight') return;
+    var h = B.hero, max = D.BURST.max;
+    if (!(n > 0) || h.rage >= max) return;
+    h.rage = Math.min(max, h.rage + n);
+    if (h.rage >= max) h.rageAuto = 0;
+  }
   function damageEnemy(e, dmg, crit, kind) {
     if (e.dead) return 0;
+    if (kind === 'hit') gainRage(D.BURST.gainHit);
     var st = stats();
     var final = Math.max(1, Math.round(dmg));
     e.hp -= final;
     e.flash = 0.12;
-    var numColor = crit ? '#ffcf3f' : (kind === 'burn' ? '#ff9f43' : (kind === 'skill' ? '#fff0b8' : '#ffffff'));
+    var numColor = crit ? '#ffcf3f' : (kind === 'burn' ? '#ff9f43' : ((kind === 'skill' || kind === 'burst') ? '#fff0b8' : '#ffffff'));
     addNum(e.x + rand(-5, 5), enemyCenterY(e) - 26 * enemySize(e), fmt(final), numColor,
-      crit ? 18 : (kind === 'skill' ? 14 : kind === 'burn' ? 11 : 13), crit);
+      crit ? 18 : ((kind === 'skill' || kind === 'burst') ? 14 : kind === 'burn' ? 11 : 13), crit);
     if (crit) {
       A.sfx('crit'); B.shake = Math.max(B.shake, 4);
-      if (B.fx.length < 44 && (kind === 'skill' || e.isBoss)) B.fx.push({ kind: 'crit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.34, color: '#ffd166' });
-    } else if (kind !== 'thorns' && kind !== 'burn') {
+      if (B.fx.length < 44 && (kind === 'skill' || kind === 'burst' || e.isBoss)) B.fx.push({ kind: 'crit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.34, color: '#ffd166' });
+    } else if (kind !== 'thorns' && kind !== 'burn' && kind !== 'burst') {
       A.sfx('hit');
       if (kind === 'skill' && B.fx.length < 44) B.fx.push({ kind: 'hit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.24, color: '#fff0c8' });
     }
@@ -142,6 +154,7 @@
     if (e.dead) return;
     var sv = save(), st = stats(), h = B.hero;
     e.dead = true; e.deadT = 0.28; e.hp = 0;
+    gainRage(D.BURST.gainKill);
     var g = Math.round(e.gold * st.goldMul);
     sv.gold += g;
     sv.kills = Math.min(D.ENEMIES_PER_STAGE, sv.kills + 1);
@@ -338,6 +351,48 @@
     }
     if (sk.shield) A.sfx('shield');
     A.sfx('skill');
+    gainRage(D.BURST.gainSkill);
+    return true;
+  }
+
+  /* 灯焰爆发：对全部存活敌人造成 攻击×3.5 的技能伤害，清零能量并重置全部技能冷却 */
+  function castBurst() {
+    var h = B.hero, st = stats();
+    if (B.phase !== 'fight' || h.dead) return false;
+    if (!Array.isArray(h.skillTimers)) h.skillTimers = [0.7, 1.3, 1.9];
+    var targets = aliveList();
+    if (!targets.length) return false;
+    var bf = liveBuff();
+    var atkNow = st.atk * (1 + (bf ? bf.atk : 0));
+    var critChance = Math.min(0.95, st.crit + (bf && bf.crit ? bf.crit : 0));
+    h.rage = 0; h.rageAuto = 0;
+    h.castPose = 0.4; h.spin = 0.45; h.lunge = 0.12;
+    B.shake = Math.max(B.shake, 8);
+    if (B.fx.length < 34) B.fx.push({ kind: 'ring', t: 0, dur: 0.62, color: '#ffb347', r: Math.max(V.W * 0.82, 260 * V.scale) });
+    if (B.fx.length < 34) B.fx.push({ kind: 'level', x: h.x, y: V.groundY - 42 * V.scale, t: 0, dur: 0.55, color: '#ffcf5a' });
+    addNum(h.x, V.groundY - 104 * V.scale, '灯焰爆发！', '#ffcf5a', 14, false);
+    var total = 0, i;
+    burstGuard = true;
+    for (i = 0; i < targets.length; i++) {
+      var e = targets[i];
+      if (e.dead) continue;
+      var crit = Math.random() < critChance;
+      var dmg = atkNow * D.BURST.mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : 1);
+      total += damageEnemy(e, dmg, crit, 'burst');
+      if (B.fx.length < 44) B.fx.push({ kind: 'burst', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.42, color: '#ffcf5a' });
+    }
+    burstGuard = false;
+    if (total > 0) {
+      var lsNow = st.lifesteal + (bf ? bf.lifesteal : 0);
+      if (lsNow > 0) h.hp = Math.min(st.hp, h.hp + total * lsNow);
+    }
+    if (D.BURST.resetCd) {
+      for (i = 0; i < D.SKILL_SLOT_MAX; i++) h.skillTimers[i] = 0;
+    }
+    h.castLock = Math.max(h.castLock || 0, 0.25);
+    h.rage = 0; h.rageAuto = 0;
+    A.sfx('burst');
+    GG.state.dirty = true;
     return true;
   }
 
@@ -442,6 +497,19 @@
     }
 
     st = stats();
+
+    /* 灯焰满槽：有存活敌人时计时，等待 autoDelay 秒未手动点击则自动释放；无敌人时暂停计时 */
+    if (h.rage >= D.BURST.max) {
+      var burstAlive = false;
+      for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) { burstAlive = true; break; }
+      if (burstAlive) {
+        h.rageAuto = (h.rageAuto || 0) + dt;
+        if (h.rageAuto >= D.BURST.autoDelay) {
+          castBurst();
+          if (B.phase !== 'fight') return;
+        }
+      }
+    }
 
     /* 符文回春 / 荆棘 6 件：每秒回复最大生命的一部分 */
     if (st.hpRegenPct > 0 && h.hp > 0) h.hp = Math.min(st.hp, h.hp + st.hp * st.hpRegenPct * dt);
@@ -1292,7 +1360,7 @@
   }
 
   GG.Battle = {
-    init: init, resize: resize, resetAll: resetAll, reviveNow: reviveNow,
+    init: init, resize: resize, resetAll: resetAll, reviveNow: reviveNow, burst: castBurst,
     onStatsChanged: onStatsChanged, showBanner: showBanner, spawnFx: spawnFx, update: update, render: render,
     state: B
   };

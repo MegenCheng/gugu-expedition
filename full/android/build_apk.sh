@@ -19,8 +19,8 @@ if command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
 else
   WORK="/c/Users/cheng/AppData/Local/Temp/gugu_android_build"
 fi
-VER_NAME="1.6.0"
-VER_CODE="10"
+VER_NAME="1.7.0"
+VER_CODE="11"
 APK_NAME="gugu-expedition-v${VER_NAME}.apk"
 KS="$AND/gugu-release.keystore"
 KS_PASS="gugugugu2026"
