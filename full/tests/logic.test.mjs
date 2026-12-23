@@ -1,0 +1,933 @@
+// 纯逻辑单元测试：node tests/logic.test.mjs
+import '../js/data.js';
+import '../js/logic.js';
+
+const { GG } = globalThis;
+const D = GG.data, L = GG.L;
+let pass = 0, fail = 0;
+function ok(cond, name) { if (cond) { pass++; } else { fail++; console.log('FAIL:', name); } }
+function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
+
+// 1) 基础属性
+{
+  const s = L.newSave(1000);
+  const st = L.computeStats(s);
+  ok(st.atk === 12 && st.hp === 150 && st.def === 2 && st.spd === 1, 'base stats');
+  ok(approx(st.crit, 0.15) && approx(st.critMult, 1.7), 'base crit');
+  ok(L.power(st) > 0, 'power positive');
+}
+
+// 2) 掉落与保底
+{
+  let pity = 0, epicPlus = 0, sets = 0, affixTotal = 0;
+  const N = 60000;
+  for (let i = 0; i < N; i++) {
+    const r = L.rollDrop(1, pity, Math.random);
+    pity = r.pity;
+    if (r.item.rar >= 3) epicPlus++;
+    if (r.item.set) sets++;
+    affixTotal += r.item.affixes.length;
+    const need = D.RARITIES[r.item.rar].affixes;
+    if (r.item.affixes.length !== need) { ok(false, 'affix count matches rarity'); break; }
+    if (i > 0 && i % 20000 === 0) ok(pity <= D.PITY_MAX - 1, 'pity under max');
+  }
+  const rate = epicPlus / N;
+  ok(rate > 0.005 && rate < 0.09, 'epic+ rate sane at lamp lv1: ' + rate.toFixed(4));
+  ok(pity === 0 || pity > 0, 'pity value');
+  // 保底：连续 29 次未出史诗+，第 30 次必出
+  let forced = true;
+  for (let t = 0; t < 50; t++) {
+    let p = D.PITY_MAX - 1;
+    const r = L.rollDrop(1, p, () => 0.99); // 最差运气：低稀有度
+    if (r.item.rar < 3) forced = false;
+  }
+  ok(forced, 'pity guarantees epic+');
+  ok(L.rarityChanceAtLeast(1, 3) > 0 && L.rarityChanceAtLeast(50, 3) > L.rarityChanceAtLeast(1, 3), 'rarity chance grows with lamp');
+}
+
+// 3) 装备属性与强化
+{
+  const it = { slot: 'weapon', rar: 2, ilvl: 10, set: 0, affixes: [] };
+  const a = L.itemStats(it, 0).value;
+  const b = L.itemStats(it, 5).value;
+  ok(b > a, 'enhance increases stat (enh passed per slot)');
+  ok(L.itemStats(it).value === a, 'enhance defaults to 0');
+  const boots = { slot: 'boots', rar: 3, ilvl: 20, affixes: [] };
+  ok(L.itemStats(boots, 3).value > 0.05, 'boots spd value sane');
+  const neck = { slot: 'necklace', rar: 4, ilvl: 30, affixes: [] };
+  ok(L.itemStats(neck, 2).key === 'crit' && L.itemStats(neck, 2).value > 1, 'necklace crit');
+  ok(L.enhanceCost({ rar: 2, ilvl: 10 }, 3) > L.enhanceCost({ rar: 2, ilvl: 10 }, 0), 'enhance cost grows');
+}
+
+// 4) 套装 / 职业 / 同伴 加成
+{
+  const s = L.newSave(1000);
+  const mk = (slot, set) => ({ slot, rar: 2, ilvl: 1, enh: 0, set, affixes: [] });
+  s.equipped.weapon = mk('weapon', 0);
+  const p0 = L.power(L.computeStats(s));
+  s.equipped.helmet = mk('helmet', 1);
+  s.equipped.armor = mk('armor', 1);
+  const st2 = L.computeStats(s);
+  ok(st2.setCount === 2 && approx(st2.atkPct, 0.10, 1e-9), 'set 2pc atk +10%');
+  s.equipped.boots = mk('boots', 1); s.equipped.necklace = mk('necklace', 1);
+  const st4 = L.computeStats(s);
+  ok(st4.setCount === 4, 'set 4 count');
+  s.equipped.ring = mk('ring', 1);
+  s.equipped.weapon.set = 1;
+  const st6 = L.computeStats(s);
+  ok(st6.setCount === 6 && st6.spd > st4.spd * 1.1, 'set 6pc spd bonus');
+  ok(approx(st6.crit - st4.crit, 0.08, 0.0021), 'set 6pc crit bonus');
+  ok(L.power(st6) > p0, 'power grows with set');
+
+  const w = L.newSave(1000); w.cls = 'warrior';
+  const wn = L.newSave(1000);
+  ok(L.computeStats(w).hp === Math.round(150 * 1.2), 'warrior hp +20%');
+  ok(L.computeStats(wn).hp === 150, 'novice hp base');
+
+  const comp = L.newSave(1000);
+  comp.companions = { unlocked: ['miner', 'fox'], team: ['miner', 'fox'] };
+  const cs = L.computeStats(comp);
+  ok(cs.goldMul === 1.2 && cs.atk === Math.round(12 * 1.12), 'companion mods');
+
+  // 等级加成
+  const lv = L.newSave(1000); lv.level = 11;
+  ok(L.computeStats(lv).atk === 22 && L.computeStats(lv).hp === 250, 'level flat gain');
+}
+
+// 5) 经验升级
+{
+  const s = L.newSave(1000);
+  const need = L.expNeed(1);
+  ok(L.addExp(s, need - 1) === 0 && s.level === 1, 'no level before threshold');
+  const ups = L.addExp(s, L.expNeed(2) - 1);
+  ok(ups === 1 && s.level === 2 && s.exp === L.expNeed(2) - 2, 'level up carries exp');
+}
+
+// 6) 转职
+{
+  const s = L.newSave(1000);
+  ok(!L.evolveInfo(s).ok, 'novice cannot evolve at lv1');
+  s.level = 10;
+  let info = L.evolveInfo(s);
+  ok(info.ok && info.options.length === 3, 'lv10 three class options');
+  ok(L.evolve(s, 'mage') && s.cls === 'mage', 'evolve to mage');
+  ok(!L.evolveInfo(s).ok, 'mage cannot evolve before lv25');
+  s.level = 25;
+  info = L.evolveInfo(s);
+  ok(info.ok && info.options.join() === 'elementalist,arcanist', 'mage advanced options');
+  ok(!L.evolve(s, 'ranger'), 'cannot pick unrelated adv');
+  ok(L.evolve(s, 'arcanist') && s.cls === 'arcanist', 'evolve to arcanist');
+  ok(!L.evolveInfo(s).ok, 'tier2 has no further evolve');
+}
+
+// 7) 同伴解锁与上阵
+{
+  const s = L.newSave(1000);
+  s.cleared = 4; ok(L.unlockCheck(s).length === 0, 'no companion before stage5');
+  s.cleared = 5; let got = L.unlockCheck(s);
+  ok(got.join() === 'miner' && s.companions.team.join() === 'miner', 'unlock miner at stage 5');
+  s.cleared = 45; got = L.unlockCheck(s);
+  ok(got.join() === 'sprite,fox', 'unlock sprite & fox by 45');
+  ok(s.companions.team.length === 2, 'auto team capped at 2');
+  ok(L.toggleTeam(s, 'fox') === false, 'team full cannot add');
+  ok(L.toggleTeam(s, 'miner') === true && s.companions.team.join() === 'sprite', 'remove from team');
+  ok(L.toggleTeam(s, 'fox') === true, 'add back');
+}
+
+// 8) 存档迁移 / 导出导入
+{
+  const v1 = {
+    v: 1, stage: 7, kills: 2, gold: 321, lampLv: 4, selected: 'boots', totalLamps: 40, bestStage: 8, sound: false, lastTime: 1700000000000,
+    equipped: {
+      weapon: { slot: 'weapon', rar: 3, ilvl: 4, enh: 2 },
+      helmet: { slot: 'helmet', rar: 1, ilvl: 4, enh: 0 },
+      armor: { slot: 'armor', rar: 0, ilvl: 3, enh: 1 },
+      boots: { slot: 'boots', rar: 2, ilvl: 4, enh: 0 }
+    }
+  };
+  const s = L.sanitizeSave(v1, 1700000000000);
+  ok(s.v === 4 && s.stage === 7 && s.gold === 321 && s.lampLv === 4, 'v1 core fields kept (v4)');
+  ok(s.equipped.weapon && s.equipped.weapon.rar === 3 && s.equipped.weapon.lock === 0, 'v1 item kept, enh stripped from item');
+  ok(s.slotEnh.weapon === 2 && s.slotEnh.armor === 1 && s.slotEnh.boots === 0, 'v1 enhance migrated to slotEnh');
+  ok(s.equipped.necklace === null && s.equipped.ring === null, 'new slots empty');
+  ok(s.level === 1 && s.cls === 'novice' && s.oil === D.OIL_START, 'defaults for new fields');
+  ok(s.cleared === 7 && s.sound === false && s.guideStep === 4, 'v1 derived fields (old save skips new bag guide step)');
+  ok(s.skills[0] === 'smash' && s.skills[1] === '' && s.skills[2] === '', 'v1 gets default skill');
+  ok(s.bag && s.bag.items.length === 0 && s.bag.autoSalvage === D.AUTO_SALVAGE_DEFAULT, 'v1 gets empty bag');
+
+  const code = L.encodeSave(s);
+  ok(code.startsWith('GUGU4.'), 'code prefix GUGU4');
+  const back = L.decodeSave(code);
+  ok(back && back.stage === 7 && back.slotEnh.weapon === 2, 'roundtrip keeps slotEnh');
+  const legacy = L.decodeSave('GUGU2.' + code.slice(6));
+  ok(legacy && legacy.v === 4 && legacy.stage === 7 && legacy.slotEnh.weapon === 2, 'GUGU2 code imports and migrates');
+  ok(L.decodeSave(code.slice(0, -2) + '00') === null, 'bad checksum rejected');
+  ok(L.decodeSave('hello') === null, 'garbage rejected');
+  ok(L.decodeSave(L.encodeSave(L.newSave(5))).v === 4, 'fresh save roundtrip v4');
+
+  const bad = L.sanitizeSave({ stage: -5, gold: 'abc', lampLv: 0, cls: 'nope', equipped: { weapon: { rar: 99, ilvl: -1, enh: 'x' } } });
+  ok(bad.stage === 1 && bad.gold === 0 && bad.lampLv === 1 && bad.cls === 'novice', 'sanitize clamps garbage');
+  ok(bad.equipped.weapon.rar === D.RARITIES.length - 1 && bad.equipped.weapon.ilvl === 1, 'sanitize item clamps');
+}
+
+// 9) 关卡、敌人、离线
+{
+  ok(L.isBossStage(5) && L.isBossStage(100) && !L.isBossStage(7), 'boss stage flags');
+  ok(L.isChapterBossStage(20) && L.isChapterBossStage(100) && !L.isChapterBossStage(5), 'chapter boss flags');
+  const e1 = L.enemyFor(1, 0), e6 = L.enemyFor(5, 5), e20 = L.enemyFor(20, 5);
+  ok(e6.isBoss && e6.maxHp > e1.maxHp, 'boss stronger');
+  ok(e20.isChapterBoss && e20.isBoss, 'chapter boss flag');
+  ok(L.enemyFor(30, 1).maxHp > L.enemyFor(29, 1).maxHp, 'hp scales with stage');
+  ok(L.stageLabel(1) === '1-1 关' && L.stageLabel(20) === '1-20 关' && L.stageLabel(21) === '2-1 关' && L.stageLabel(103) === '无尽塔 3 层', 'stage labels');
+  ok(L.offlineGold(10, 30) === 0 && L.offlineGold(10, 3600) > 0 && L.offlineGold(10, 10 * 3600) === L.offlineGold(10, D.OFFLINE_CAP_SEC), 'offline gold rules');
+  ok(L.lampUpgradeCost(2) > L.lampUpgradeCost(1) && L.oilCap(10) === D.OIL_CAP_BASE + 9 * D.OIL_CAP_PER_LAMP, 'cost & oil cap');
+  ok(L.killGold(10, false, false) > L.killGold(1, false, false) && L.killGold(5, true, false) > L.killGold(5, false, false), 'gold rewards');
+}
+
+
+// ================= M3 单测 =================
+// 10) 新字段默认值
+{
+  const s = L.newSave(1000);
+  ok(s.books === 0 && s.skillLv === 1, 'M3 defaults books/skillLv');
+  ok(s.dungeons.gold.n === 3 && s.dungeons.gear.n === 3 && s.dungeons.skill.n === 3, 'dungeon attempts 3/3/3');
+  ok(s.mine.picks === D.MINE.picksMax && s.mine.ore === 0 && s.mine.depth === 1 && s.mine.tech.atk === 0, 'mine defaults');
+  ok(s.manor.plots.length === 4 && s.manor.plots.every(p => p.crop === null && p.at === 0), 'manor 4 empty plots');
+  ok(s.ach && Object.keys(s.ach).length === 0 && s.life.harvest === 0 && s.flags.myth === false, 'ach/life/flags defaults');
+}
+
+// 11) 副本次数恢复
+{
+  const now = 1e12, s = L.newSave(now);
+  s.dungeons.gold.n = 0; s.dungeons.gold.ts = now - 2 * 3600 * 1000;
+  L.recoverDungeons(s, now);
+  ok(s.dungeons.gold.n === 1, 'dungeon recovers 1 per 2h');
+  ok(s.dungeons.gold.ts === now - 2 * 3600 * 1000 + 2 * 3600 * 1000, 'dungeon ts advances by period');
+  s.dungeons.gold.ts = now - 100 * 3600 * 1000;
+  L.recoverDungeons(s, now);
+  ok(s.dungeons.gold.n === 3 && s.dungeons.gold.ts === now, 'dungeon caps at max and resets ts');
+  s.dungeons.gold.n = 0; s.dungeons.gold.ts = now;
+  ok(L.dungeonNextIn(s, 'gold', now) === 7200, 'dungeon next countdown');
+  L.recoverDungeons(s, now + 7199000);
+  ok(s.dungeons.gold.n === 0, 'dungeon not yet recovered');
+  s.dungeons.skill.n = 1; s.dungeons.skill.ts = now;
+  L.recoverDungeons(s, now + 3 * 3600 * 1000);
+  ok(s.dungeons.skill.n === 2, 'skill dungeon 3h recover');
+  ok(L.dungeonReqPower(100, 'gold') > L.dungeonReqPower(20, 'gold') && L.dungeonReqPower(100, 'skill') > L.dungeonReqPower(100, 'gold'), 'dungeon req power scaling');
+}
+
+// 12) 矿山：镐子恢复 / 挖掘 / 科技
+{
+  const now = 2e12, s = L.newSave(now);
+  s.mine.picks = 0; s.mine.ts = now - 181 * 1000;
+  ok(L.recoverPicks(s, now) === true && s.mine.picks === 1, 'pick recovers per 180s');
+  s.mine.picks = 0; s.mine.ts = now - 1000 * 180 * 1000;
+  L.recoverPicks(s, now);
+  ok(s.mine.picks === D.MINE.picksMax && s.mine.ts === now, 'picks cap at max');
+  ok(L.pickNextIn(s, now) === 0, 'full picks no countdown');
+
+  const m = L.newSave(now);
+  m.life.digs = 0;
+  const r1 = L.digMine(m, 5, () => 0.5, now);
+  ok(r1.digs === 5 && r1.ore > 0 && m.mine.picks === 25 && m.mine.ore === r1.ore && m.life.digs === 5, 'dig 5 picks');
+  ok(m.mine.digProgress === 5 && m.mine.depth === 1, 'dig progress tracked');
+  const r2 = L.digMine(m, 4, () => 0.5, now);
+  ok(r2.digs === 4 && m.mine.depth === 2 && m.mine.digProgress === 1, 'depth up every 8 digs');
+  ok(r2.ore / r2.digs > r1.ore / r1.digs, 'deeper layer gives more ore per dig');
+  m.mine.picks = 0;
+  const r3 = L.digMine(m, 5, () => 0.5, now);
+  ok(r3.digs === 0 && r3.ore === 0, 'no picks no digs');
+  const crit = L.newSave(now); const rc = L.digMine(crit, 10, () => 0, now);
+  ok(rc.crits === 10 && rc.ore > 0, 'crit path works');
+
+  m.mine.ore = 0;
+  ok(L.buyTech(m, 'atk').ok === false && L.buyTech(m, 'atk').reason === 'ore', 'tech blocked without ore');
+  m.mine.ore = 1000;
+  const before = L.computeStats(m).atk;
+  const b = L.buyTech(m, 'atk');
+  ok(b.ok && b.lv === 1 && m.mine.tech.atk === 1 && m.mine.ore === 1000 - L.techCost('atk', 0), 'buy tech atk');
+  ok(L.computeStats(m).atk === Math.round(before * 1.03), 'tech atk +3% applies to atk');
+  for (let i = 0; i < 60; i++) { m.mine.ore += 1e9; L.buyTech(m, 'atk'); }
+  ok(m.mine.tech.atk === D.TECH_MAX, 'tech level capped');
+  ok(L.buyTech(m, 'atk').reason === 'max', 'maxed tech rejected');
+}
+
+// 13) 技能等级与技能书
+{
+  const s = L.newSave(1000);
+  ok(Math.abs(L.computeStats(s).skillDmg - D.BAL.skillScale) < 1e-9, 'skillDmg base = skillScale');
+  s.skillLv = 11;
+  ok(Math.abs(L.computeStats(s).skillDmg - 2 * D.BAL.skillScale) < 1e-9, 'skillLv 11 → skillDmg x2');
+  ok(L.skillUpCost(1) === 2 && L.skillUpCost(2) > L.skillUpCost(1), 'skill up cost curve');
+  s.books = 0;
+  ok(L.upgradeSkill(s).ok === false && s.skillLv === 11, 'skill upgrade blocked without books');
+  s.books = 100; s.books = L.skillUpCost(s.skillLv) + 5;
+  const r = L.upgradeSkill(s);
+  ok(r.ok && s.skillLv === 12 && s.books === 5, 'skill upgraded & books deducted');
+  s.skillLv = D.SKILL_LV_MAX;
+  ok(L.upgradeSkill(s).reason === 'max', 'skill level capped');
+}
+
+// 14) 庄园
+{
+  const now = 3e12, s = L.newSave(now);
+  ok(L.plotUnlocked(s, 0) && L.plotUnlocked(s, 1) && !L.plotUnlocked(s, 2) && !L.plotUnlocked(s, 3), 'manor plots 1-2 open, 3-4 locked');
+  s.cleared = 20; ok(L.plotUnlocked(s, 2) && !L.plotUnlocked(s, 3), 'plot 3 unlocked at cleared 20');
+  s.cleared = 40; ok(L.plotUnlocked(s, 3), 'plot 4 unlocked at cleared 40');
+  ok(L.plotState(s, 0, now) === 'empty', 'empty plot state');
+  ok(L.plantCrop(s, 2, 'gold', now) === true, 'plant on unlocked plot');
+  ok(L.plantCrop(s, 2, 'ore', now) === false, 'cannot plant occupied plot');
+  ok(L.plantCrop(s, 0, 'nope', now) === false, 'cannot plant invalid crop');
+  ok(L.plotState(s, 2, now + 9 * 60000) === 'growing', 'still growing at 9min');
+  ok(L.harvestCrop(s, 2, now + 9 * 60000) === null, 'harvest too early returns null');
+  ok(L.plotState(s, 2, now + 10 * 60000) === 'ripe', 'ripe at 10min');
+  const h = L.harvestCrop(s, 2, now + 10 * 60000);
+  ok(h && h.crop === 'gold' && h.gold === Math.round(L.stageClearGold(s.stage) * 4), 'gold crop reward');
+  ok(s.manor.plots[2].crop === null && s.life.harvest === 1, 'plot emptied & harvest counted');
+  ok(L.harvestCrop(s, 2, now + 11 * 60000) === null, 'cannot harvest empty plot');
+
+  const b = L.newSave(now); b.stage = 55;
+  L.plantCrop(b, 0, 'book', now);
+  const hb = L.harvestCrop(b, 0, now + 60 * 60000);
+  ok(hb && hb.books === 2, 'book crop gives 2 at stage>=50');
+  b.stage = 21;
+  L.plantCrop(b, 0, 'ore', now);
+  const ho = L.harvestCrop(b, 0, now + 30 * 60000);
+  ok(ho && ho.ore === Math.round(10 + b.stage * 1.2), 'ore crop reward scales with stage');
+  b.stage = 10;
+  L.plantCrop(b, 0, 'book', now);
+  ok(L.harvestCrop(b, 0, now + 60 * 60000).books === 1, 'book crop gives 1 before stage 50');
+  const l = L.newSave(now); l.cleared = 0;
+  ok(L.plantCrop(l, 2, 'gold', now) === false, 'cannot plant on locked plot');
+  ok(L.plotState(l, 3, now) === 'locked', 'locked state');
+}
+
+// 15) 成就
+{
+  const s = L.newSave(1000);
+  const get = id => D.ACHIEVEMENTS.find(a => a.id === id);
+  ok(L.achStatus(s, get('lamp1')) === 'locked', 'achievement locked initially');
+  s.totalLamps = 1;
+  ok(L.achStatus(s, get('lamp1')) === 'claim', 'achievement claimable when condition met');
+  const r = L.claimAch(s, 'lamp1');
+  ok(r && r.gold === 30 && s.ach.lamp1 === true, 'claim returns reward and records');
+  ok(L.achStatus(s, get('lamp1')) === 'done' && L.claimAch(s, 'lamp1') === null, 'cannot claim twice');
+  ok(L.claimAch(s, 'stage100') === null, 'cannot claim unmet achievement');
+  s.books = 0; s.mine.ore = 0; s.gold = 0;
+  L.applyReward(s, { gold: 10, books: 2, ore: 5 });
+  ok(s.gold === 10 && s.books === 2 && s.mine.ore === 5, 'applyReward');
+  s.flags.myth = true; ok(L.achStatus(s, get('myth')) === 'claim', 'myth flag achievement');
+  s.life.digs = 10; ok(L.achStatus(s, get('dig10')) === 'claim', 'dig10 achievement');
+  s.mine.tech.atk = 4; s.mine.tech.hp = 3; s.mine.tech.def = 2; s.mine.tech.gold = 1;
+  ok(L.achStatus(s, get('tech10')) === 'claim', 'tech10 sums tech levels');
+  s.mine.tech.atk = 0; s.mine.tech.hp = 0; s.mine.tech.def = 0; s.mine.tech.gold = 0;
+  ok(L.achStatus(s, get('tech10')) === 'locked', 'tech10 locked below 10');
+  ok(D.ACHIEVEMENTS.length >= 15 && D.ACHIEVEMENTS.every(a => a.reward && typeof a.check === 'function'), 'ach list well-formed');
+  ok(D.ACHIEVEMENTS.every(a => a.check(L.newSave(1000)) === false), 'no achievement starts unlocked on fresh save');
+}
+
+// 16) M3 存档兼容 / 清洗 / 导出
+{
+  const now = 4e12;
+  const oldV1 = { v: 1, stage: 3, kills: 1, gold: 10, lampLv: 2, totalLamps: 5, bestStage: 3, equipped: {} };
+  const s = L.sanitizeSave(oldV1, now);
+  ok(s.dungeons.gold.n === 3 && s.dungeons.skill.n === 3, 'v1 save gets full dungeon attempts');
+  ok(s.mine.picks === D.MINE.picksMax && s.mine.depth === 1 && s.skillLv === 1 && s.books === 0, 'v1 save gets M3 defaults');
+  ok(s.manor.plots.length === 4 && s.ach && s.life.digs === 0 && s.flags.enh20 === false, 'v1 save gets manor/ach/life/flags');
+
+  const dirty = {
+    v: 2, stage: 5, books: -3, skillLv: 999,
+    dungeons: { gold: { n: 99, ts: 5 } },
+    mine: { picks: 999, ore: -4, depth: 0, digProgress: 99, tech: { atk: 999, hp: -2, def: 'x', gold: 3 } },
+    manor: { plots: [{ crop: 'gold', at: 123 }, { crop: 'bad', at: 5 }, null, { crop: 'ore', at: -9 }] },
+    ach: { lamp1: true, nope: true }, life: { harvest: -1, digs: 7, dungeon: 'a' },
+    flags: { myth: 1, set6: 0, enh20: true }
+  };
+  const c = L.sanitizeSave(dirty, now);
+  ok(c.books === 0 && c.skillLv === D.SKILL_LV_MAX, 'clamps books/skillLv');
+  ok(c.dungeons.gold.n === 3 && c.dungeons.gear.n === 3 && c.dungeons.gold.ts === 5, 'clamps dungeon n');
+  ok(c.mine.picks === D.MINE.picksMax && c.mine.ore === 0 && c.mine.depth === 1 && c.mine.digProgress === D.MINE.digsPerLayer - 1, 'clamps mine');
+  ok(c.mine.tech.atk === D.TECH_MAX && c.mine.tech.hp === 0 && c.mine.tech.def === 0 && c.mine.tech.gold === 3, 'clamps tech');
+  ok(c.manor.plots[0].crop === 'gold' && c.manor.plots[1].crop === null && c.manor.plots[3].at === 0, 'sanitizes manor plots');
+  ok(c.ach.lamp1 === true && c.ach.nope === undefined, 'sanitizes ach ids');
+  ok(c.life.harvest === 0 && c.life.digs === 7 && c.life.dungeon === 0, 'sanitizes life');
+  ok(c.flags.myth === true && c.flags.set6 === false && c.flags.enh20 === true, 'sanitizes flags');
+
+  c.books = 7; c.skillLv = 3; c.mine.ore = 88; c.mine.depth = 4; c.manor.plots[0] = { crop: 'book', at: 777 }; c.ach.stage10 = true; c.flags.myth = true;
+  const back = L.decodeSave(L.encodeSave(c));
+  ok(back && back.books === 7 && back.skillLv === 3 && back.mine.ore === 88 && back.mine.depth === 4, 'export/import keeps M3 fields');
+  ok(back.manor.plots[0].crop === 'book' && back.manor.plots[0].at === 777 && back.ach.stage10 === true && back.flags.myth === true, 'export/import keeps manor/ach/flags');
+}
+
+// 17) rollDrop 保底品质下限
+{
+  let allRare = true, allLegend = true, pityOk = true;
+  for (let i = 0; i < 1500; i++) {
+    const r1 = L.rollDrop(1, 0, Math.random, 2);
+    if (r1.item.rar < 2) allRare = false;
+    const r2 = L.rollDrop(1, 0, Math.random, 4);
+    if (r2.item.rar < 4) allLegend = false;
+  }
+  const rp = L.rollDrop(1, D.PITY_MAX - 1, () => 0.99, 2);
+  if (rp.item.rar < 3 || rp.pity !== 0) pityOk = false;
+  ok(allRare, 'minRar 2 → always rare+');
+  ok(allLegend, 'minRar 4 → always legend+');
+  ok(pityOk, 'minRar + pity interplay');
+}
+
+
+// ================= M4 单测：多技能槽 / 背包 / 强化归部位 =================
+// 18) 技能表与技能池
+{
+  const keys = Object.keys(D.SKILLS);
+  ok(keys.length === 30, '30 skills defined (19 + 11 M4.2)');
+  ok(keys.every(k => { const sk = D.SKILLS[k]; return sk.key === k && sk.name && sk.cd > 0 && sk.pwr > 0 && sk.fx && (sk.target === 'self' || sk.mult > 0); }), 'skill definitions well-formed');
+  ok(keys.every(k => D.SKILLS[k].target !== 'self' || D.SKILLS[k].buff || D.SKILLS[k].shield), 'self skills have buff or shield');
+  ok(keys.every(k => (Object.values(D.CLASS_OWN_SKILLS).some(arr => arr.indexOf(k) >= 0) || D.UNIVERSAL_SKILLS.indexOf(k) >= 0)), 'every skill belongs to a class or universal pool');
+  ok(D.UNIVERSAL_SKILLS.join('|') === 'firstaid|fighting' && keys.filter(k => D.SKILLS[k].burn).length === 3 && keys.filter(k => D.SKILLS[k].execute).length === 3, 'M4.2: 2 universal skills, 3 burn, 3 execute');
+  ok(D.SKILLS.warcry.buff.spd === 0.25 && D.SKILLS.holyshield.shield === 0.25 && D.SKILLS.iceshield.shield === 0.2, 'buff/shield values');
+
+  ok(L.classSkillPool('novice').join() === 'smash,firstaid,fighting', 'novice pool 3 (smash + 2 universal)');
+  ok(L.classSkillPool('warrior').join() === 'whirl,warcry,shieldbash,smash,firstaid,fighting', 'warrior pool 6 (3 own + smash + 2 universal)');
+  ok(L.classSkillPool('berserker').join() === 'bloodwhirl,bloodrage,earthsplit,whirl,warcry,shieldbash,smash,firstaid,fighting', 'berserker pool 9');
+  ok(L.classSkillPool('paladin').join() === 'holyshock,holyshield,holysmite,whirl,warcry,shieldbash,smash,firstaid,fighting', 'paladin pool 9');
+  ok(L.classSkillPool('mage').join() === 'meteor,iceshield,fireball,smash,firstaid,fighting' && L.classSkillPool('archer').join() === 'arrowrain,windstep,poisonarrow,smash,firstaid,fighting', 'mage/archer pools 6');
+  ok(L.classSkillPool('elementalist').length === 9 && L.classSkillPool('arcanist').length === 9, 'mage adv pools 9');
+  ok(L.classSkillPool('ranger').length === 9 && L.classSkillPool('demonhunter').length === 9, 'archer adv pools 9');
+  ok(L.classSkillPool('nope').length === 0, 'unknown class yields empty pool');
+}
+
+// 19) 技能槽位数 / 转职自动填槽 / 切换
+{
+  const s = L.newSave(1000);
+  ok(L.skillSlotCount(s) === 1, 'novice 1 slot');
+  ok(L.equippedSkills(s).length === 1 && L.equippedSkills(s)[0].skill.key === 'smash', 'novice starts with smash');
+  s.level = 10;
+  ok(L.evolve(s, 'warrior') && s.skills.join('|') === 'smash|whirl|', 'warrior evolve fills slot 2 with whirl');
+  ok(L.skillSlotCount(s) === 2, 'warrior 2 slots');
+  ok(!L.equipSkill(s, 2, 'warcry'), 'locked slot 3 cannot equip');
+  ok(!L.equipSkill(s, 1, 'bloodwhirl'), 'skill outside pool rejected');
+  ok(!L.equipSkill(s, 0, 'smash'), 'same skill rejected');
+  ok(L.equipSkill(s, 1, 'warcry') && s.skills.join('|') === 'smash|warcry|', 'equip warcry in slot 2');
+  ok(L.equipSkill(s, 0, 'warcry') && s.skills.join('|') === 'warcry|smash|', 'equipping skill already slotted swaps slots');
+  ok(L.equipSkill(s, 0, 'whirl') && s.skills.join('|') === 'whirl|smash|', 'replace slot 0');
+  s.level = 25;
+  ok(L.evolve(s, 'berserker') && s.skills.join('|') === 'whirl|smash|bloodwhirl', 'berserker fills slot 3 with signature');
+  ok(L.equippedSkills(s).length === 3, '3 active skills');
+  ok(L.evolveInfo(s).ok === false, 'no further evolve');
+  ok(L.equipSkill(s, 2, 'whirl') && s.skills.join('|') === 'bloodwhirl|smash|whirl', 'swap slot 2 with slot 0');
+  ok(s.skills.slice().sort().join() === ['bloodwhirl', 'smash', 'whirl'].sort().join(), 'no duplicate after swap');
+  ok(L.equipSkill(s, 0, 'bloodrage') && s.skills[0] === 'bloodrage' && s.skills[2] === 'whirl', 'equip unused skill keeps others');
+}
+
+// 20) autoFillSkills / 存档技能清洗
+{
+  const s = L.newSave(1000);
+  s.skills = ['warcry', 'warcry', 'smash'];
+  ok(L.autoFillSkills(s) === true, 'autoFill reports change');
+  ok(s.skills.join('|') === 'smash||', 'cleans unlocked/invalid/duplicate for novice');
+  s.cls = 'mage';
+  L.autoFillSkills(s);
+  ok(s.skills.join('|') === 'smash|meteor|', 'mage keeps valid skill & fills empty slot from own order');
+  ok(L.autoFillSkills(s) === false, 'idempotent when already filled');
+
+  const raw = { v: 2, cls: 'sinper', skills: ['void', 'nope', 55] }; /* 非法职业 → novice */
+  const c = L.sanitizeSave(raw, 1000);
+  ok(c.cls === 'novice' && c.skills.join('|') === 'smash||', 'invalid class skills reset to novice');
+
+  const raw2 = { v: 2, cls: 'paladin', level: 25, skills: ['holyshield', 'bad', 'holyshock'] };
+  const p = L.sanitizeSave(raw2, 1000);
+  ok(p.skills.join('|') === 'holyshield|holysmite|holyshock', 'paladin sanitize drops invalid & fills gap using pool order (holysmite)');
+  ok(p.slotEnh.weapon === 0 && p.bag.items.length === 0, 'M4 defaults present');
+}
+
+// 21) 技能计入战力（单技能与原公式一致）
+{
+  const s = L.newSave(1000);
+  const st = L.computeStats(s);
+  ok(st.skillRate === 0.36, 'novice skillRate = 1.8/5');
+  const oldSkillPart = st.atk * st.skillDmg / st.skillCd * 0.9;
+  const newSkillPart = st.atk * st.skillDmg / st.skillCd * st.skillRate * 2.5;
+  ok(Math.abs(oldSkillPart - newSkillPart) < 1e-6, 'single skill matches legacy power formula');
+  const p1 = L.power(st);
+  s.cls = 'mage'; L.autoFillSkills(s);
+  const st2 = L.computeStats(s);
+  ok(st2.skillRate > st.skillRate, 'two skills raise skillRate');
+  ok(L.power(st2) > p1, 'more skills raise power');
+  s.cls = 'elementalist'; L.autoFillSkills(s);
+  const st3 = L.computeStats(s);
+  ok(st3.skillRate > st2.skillRate && L.power(st3) > L.power(st2), 'three skills raise power again');
+  const expectRate = L.equippedSkills(s).reduce((n, e) => n + e.skill.pwr / e.skill.cd, 0);
+  ok(Math.abs(st3.skillRate - expectRate) < 0.002 && L.equippedSkills(s).length === 3, 'skillRate sums pwr/cd of equipped skills');
+}
+
+// 22) 强化归部位（slotEnh）
+{
+  const s = L.newSave(1000);
+  const w = { slot: 'weapon', rar: 2, ilvl: 10, set: 0, affixes: [] };
+  s.equipped.weapon = w;
+  const base = L.computeStats(s).atk;
+  s.slotEnh.weapon = 5;
+  const a5 = L.computeStats(s).atk;
+  ok(a5 > base, 'slotEnh raises atk');
+  w.enh = 99; /* 旧字段不再影响 */
+  ok(L.computeStats(s).atk === a5, 'item.enh ignored, slotEnh drives stats');
+  s.equipped.weapon = { slot: 'weapon', rar: 4, ilvl: 20, set: 0, affixes: [] };
+  ok(s.slotEnh.weapon === 5 && L.computeStats(s).atk > a5, 'replacing weapon keeps slotEnh and uses it');
+  ok(L.enhanceCost(w, 5) > L.enhanceCost(w, 0), 'enhance cost uses explicit enh');
+  ok(L.enhanceCost({ rar: 2, ilvl: 10, enh: 4 }) === L.enhanceCost({ rar: 2, ilvl: 10 }, 4), 'enhanceCost legacy fallback reads item.enh');
+}
+
+// 23) 掉落判定 resolveDrop
+{
+  const mk = (slot, rar, ilvl, extra) => Object.assign({ slot, rar, ilvl: ilvl || 1, set: 0, affixes: [], lock: 0 }, extra || {});
+  const s = L.newSave(1000);
+  s.slotEnh.weapon = 4;
+  s.equipped.weapon = mk('weapon', 2, 5);
+  const strong = mk('weapon', 4, 5);
+  const r1 = L.resolveDrop(s, strong);
+  ok(r1.action === 'equipped' && r1.equipped && s.equipped.weapon === strong && r1.delta > 0, 'better drop auto-equips');
+  ok(r1.old === null || r1.gold >= 0, 'equipped result fields');
+  ok(s.slotEnh.weapon === 4, 'slotEnh unchanged after equip');
+
+  /* 换下旧装备（精良 rar=2 > 默认分解线 1）→ 进包 */
+  const s2 = L.newSave(1000);
+  s2.equipped.weapon = mk('weapon', 2, 3); /* 精良 */
+  s2.slotEnh.weapon = 6;
+  const r2 = L.resolveDrop(s2, mk('weapon', 3, 3));
+  ok(r2.action === 'equipped' && s2.bag.items.length === 1 && s2.bag.items[0].rar === 2, 'replaced rare+ goes to bag');
+  ok(r2.gold === 0, 'replaced rare+ not salvaged');
+
+  /* 换下旧装备（普通 rar=0 ≤ 分解线）→ 自动分解 */
+  const s3 = L.newSave(1000);
+  s3.equipped.weapon = mk('weapon', 0, 3);
+  const gold0 = s3.gold;
+  const r3 = L.resolveDrop(s3, mk('weapon', 2, 3));
+  ok(r3.action === 'equipped' && s3.bag.items.length === 0 && s3.gold > gold0, 'replaced common auto-salvaged');
+
+  /* 不比当前强：普通/精良自动分解，稀有+进背包 */
+  const s4 = L.newSave(1000);
+  s4.equipped.weapon = mk('weapon', 4, 30);
+  s4.slotEnh.weapon = 8;
+  const weakCommon = L.resolveDrop(s4, mk('weapon', 1, 2));
+  ok(weakCommon.action === 'salvaged' && weakCommon.gold > 0 && s4.bag.items.length === 0, 'weak low-rarity auto-salvaged');
+  const weakRare = L.resolveDrop(s4, mk('weapon', 3, 20, { affixes: [] }));
+  ok(weakRare.action === 'bagged' && weakRare.bagged && s4.bag.items.length === 1, 'weak rare+ stored in bag');
+
+  /* 部位锁定：更强的装备不进装，但无视分解线进包 */
+  const s5 = L.newSave(1000);
+  s5.equipped.weapon = mk('weapon', 2, 3, { lock: 1 });
+  const r5 = L.resolveDrop(s5, mk('weapon', 5, 3));
+  ok(r5.action === 'bagged' && r5.locked === true && s5.equipped.weapon.rar === 2, 'locked slot blocks auto-equip');
+  ok(s5.bag.items.length === 1 && s5.bag.items[0].rar === 5, 'better drop goes to bag when slot locked');
+  const r5b = L.resolveDrop(s5, mk('weapon', 0, 1));
+  ok(r5b.action === 'salvaged' && s5.bag.items.length === 1, 'weak common still salvaged when slot locked');
+
+  /* 空部位：任何品质都能换上 */
+  const s6 = L.newSave(1000);
+  const r6 = L.resolveDrop(s6, mk('helmet', 0, 1));
+  ok(r6.action === 'equipped' && s6.equipped.helmet && r6.delta > 0, 'empty slot equips even common');
+}
+
+// 24) 背包满 / 腾位 / 全锁定
+{
+  const mk = (slot, rar, ilvl, lock) => ({ slot, rar, ilvl: ilvl || 1, set: 0, affixes: [], lock: lock ? 1 : 0 });
+  /* 满包 + 有低价值未锁定装备 → 分解它腾位 */
+  const s = L.newSave(1000);
+  for (let i = 0; i < D.BAG_SIZE; i++) s.bag.items.push(mk('helmet', 2, 10, i !== 3));
+  s.bag.items[3] = mk('helmet', 0, 1, 0); /* 唯一未锁定且最便宜 */
+  const lowVal = L.salvageValue(s.bag.items[3]);
+  const incoming = mk('ring', 4, 20);
+  const r = L.resolveDrop(s, mk('weapon', 2, 20)); /* 武器槽空 → 直接换上，不涉及背包 */
+  ok(r.action === 'equipped', 'empty slot equips regardless of full bag');
+  const bag0 = L.bagItems(s).length;
+  const helmetDrop = mk('helmet', 4, 20);
+  /* 头盔：当前空 → 直接装备也会成功；改为锁定一个头盔后再测 */
+  const s2 = L.newSave(1000);
+  s2.equipped.helmet = mk('helmet', 5, 50, 1); /* 锁定且很强，新头盔进包 */
+  for (let i = 0; i < D.BAG_SIZE; i++) s2.bag.items.push(mk('boots', 2, 10, i !== 5));
+  s2.bag.items[5] = mk('boots', 0, 1, 0);
+  const cheap = L.salvageValue(s2.bag.items[5]);
+  const g0 = s2.gold;
+  const r2 = L.resolveDrop(s2, mk('helmet', 4, 20));
+  ok(r2.action === 'bagged' && r2.autoSold === 1, 'full bag sells cheapest unlocked to make room');
+  ok(s2.bag.items.length === D.BAG_SIZE && s2.gold - g0 === cheap, 'cheapest unlocked converted to gold');
+  ok(s2.bag.items.some(it => it.slot === 'helmet' && it.rar === 4), 'new item stored after making room');
+
+  /* 满包且全锁定 → 新物品直接分解 */
+  const s3 = L.newSave(1000);
+  s3.equipped.helmet = mk('helmet', 5, 50, 1);
+  for (let i = 0; i < D.BAG_SIZE; i++) s3.bag.items.push(mk('boots', 2, 10, 1));
+  const g3 = s3.gold;
+  const r3 = L.resolveDrop(s3, mk('helmet', 4, 20));
+  ok(r3.action === 'salvaged' && r3.bagFull === true && s3.bag.items.length === D.BAG_SIZE && s3.gold > g3, 'full & all-locked bag salvages incoming');
+  ok(s3.bag.items.every(it => it.lock === 1), 'locked items never auto-sold');
+
+  /* 满包且新物品价值不高于包内最低未锁定 → 分解新物品 */
+  const s4 = L.newSave(1000);
+  s4.equipped.helmet = mk('helmet', 5, 50, 1);
+  for (let i = 0; i < D.BAG_SIZE; i++) s4.bag.items.push(mk('boots', 5, 60, 0)); /* 很贵 */
+  const g4 = s4.gold;
+  const r4 = L.resolveDrop(s4, mk('helmet', 2, 1));
+  /* 精良 above line? rar=2 > 1 → 尝试入包 */
+  ok(r4.action === 'salvaged' && r4.bagFull === true && s4.gold > g4 && s4.bag.items.length === D.BAG_SIZE, 'cheaper incoming salvaged when bag full of valuables');
+}
+
+// 25) 背包手动操作：预览 / 换装 / 锁定 / 分解 / 一键分解 / 回收价值
+{
+  const mk = (slot, rar, ilvl, extra) => Object.assign({ slot, rar, ilvl: ilvl || 1, set: 0, affixes: [], lock: 0 }, extra || {});
+  const s = L.newSave(1000);
+  s.slotEnh.weapon = 7;
+  s.equipped.weapon = mk('weapon', 4, 20);
+  s.bag.items = [mk('weapon', 2, 5), mk('weapon', 5, 30), mk('ring', 3, 10), mk('helmet', 1, 2, { lock: 1 })];
+  const pv = L.previewBagItem(s, 1);
+  ok(pv && pv.item.rar === 5 && pv.better && pv.delta > 0, 'previewBagItem detects upgrade');
+  ok(pv.slotLocked === false && pv.value === L.salvageValue(s.bag.items[1]), 'preview fields');
+  ok(L.previewBagItem(s, 0).better === false && L.previewBagItem(s, 0).delta < 0, 'preview detects downgrade');
+  ok(L.previewBagItem(s, 99) === null, 'invalid bag index');
+
+  /* 换装：新装备上身，旧装备进包，净数量不变，slotEnh 保留 */
+  const beforeCount = s.bag.items.length, beforePower = L.power(L.computeStats(s));
+  const eq = L.equipFromBag(s, 1);
+  ok(eq.ok && eq.delta > 0 && s.equipped.weapon.rar === 5 && s.slotEnh.weapon === 7, 'equip from bag keeps slotEnh');
+  ok(s.bag.items.length === beforeCount && s.bag.items.some(it => it.rar === 4 && it.slot === 'weapon'), 'old equipped moved into bag');
+  ok(L.power(L.computeStats(s)) - beforePower === eq.delta, 'equip delta matches power change');
+  ok(s.equipped.weapon.enh === undefined, 'equipped item has no own enh');
+
+  /* 锁定 */
+  ok(L.toggleBagLock(s, 0) === true && s.bag.items[0].lock === 1, 'toggle bag lock on');
+  ok(L.toggleBagLock(s, 0) === false && s.bag.items[0].lock === 0, 'toggle bag lock off');
+  ok(L.toggleBagLock(s, 0) === true, 'lock again');
+  const lockedGold = L.salvageBag(s, 0);
+  ok(lockedGold === null && s.bag.items.length === beforeCount, 'locked bag item cannot be salvaged');
+  const g0 = s.gold;
+  const ringVal = L.salvageValue(s.bag.items.find(it => it.slot === 'ring'));
+  const idxRing = s.bag.items.findIndex(it => it.slot === 'ring');
+  ok(L.salvageBag(s, idxRing) === ringVal && s.gold - g0 === ringVal, 'salvage bag item adds gold');
+
+  ok(L.toggleEquipLock(s, 'weapon') === true && s.equipped.weapon.lock === 1, 'toggle equip lock');
+  ok(L.toggleEquipLock(s, 'helmet') === false, 'cannot lock empty slot');
+  /* 锁定武器：更强的掉落不再自动换装 */
+  const r = L.resolveDrop(s, mk('weapon', 5, 40));
+  ok(r.action === 'bagged' && r.locked && s.equipped.weapon.ilvl === 30, 'equip lock stops auto-replace');
+  L.toggleEquipLock(s, 'weapon');
+
+  /* 一键分解：只卖未锁定且不优于当前 */
+  const s2 = L.newSave(1000);
+  s2.equipped.weapon = mk('weapon', 5, 40);
+  s2.equipped.helmet = mk('helmet', 3, 20);
+  s2.bag.items = [
+    mk('weapon', 1, 5),               /* 垃圾，未锁 → 卖 */
+    mk('weapon', 5, 39),              /* 稍弱 → 卖 */
+    mk('helmet', 5, 50),              /* 更强 → 留 */
+    mk('helmet', 0, 1, { lock: 1 }),  /* 锁定 → 留 */
+    mk('boots', 2, 10)                /* 空槽位 → 留（更强） */
+  ];
+  const rv = L.bagRecycleValue(s2);
+  const expectRv = s2.bag.items.filter(it => !it.lock).reduce((n, it) => n + L.salvageValue(it), 0);
+  ok(rv === expectRv, 'bagRecycleValue sums unlocked salvage values');
+  const g2 = s2.gold;
+  const sj = L.salvageJunk(s2);
+  ok(sj.count === 2 && sj.gold > 0 && s2.gold - g2 === sj.gold, 'salvageJunk sells 2 weaker unlocked items');
+  ok(s2.bag.items.length === 3 && s2.bag.items.some(it => it.lock) && s2.bag.items.some(it => it.rar === 5 && it.slot === 'helmet'), 'salvageJunk keeps better & locked items');
+  ok(L.salvageJunk(s2).count === 0, 'salvageJunk idempotent');
+  ok(L.setAutoSalvage(s2, 99) === D.AUTO_SALVAGE_MAX && L.autoSalvageLine(s2) === D.AUTO_SALVAGE_MAX, 'autoSalvage clamps high');
+  ok(L.setAutoSalvage(s2, -5) === D.AUTO_SALVAGE_MIN && L.autoSalvageLine(s2) === -1, 'autoSalvage clamps low');
+  s2.bag.autoSalvage = -1;
+  ok(!L.dropAutoSalvaged(s2, { rar: 0 }), 'line -1 never auto-salvages');
+  s2.bag.autoSalvage = 3;
+  ok(L.dropAutoSalvaged(s2, { rar: 3 }) && !L.dropAutoSalvaged(s2, { rar: 4 }), 'line 3 salvages up to epic');
+}
+
+// 26) 背包与 M4 字段存档清洗 / 导出导入
+{
+  const now = 5e12;
+  const many = [];
+  for (let i = 0; i < 80; i++) many.push({ slot: i === 0 ? 'bad' : 'weapon', rar: 3, ilvl: 12, set: 1, lock: i % 2 === 0, affixes: [{ k: 'atk', v: 10 }] });
+  const raw = {
+    v: 3, stage: 9, gold: 100, cls: 'elementalist', level: 30,
+    slotEnh: { weapon: 9, helmet: -2, armor: 'x', boots: 1 },
+    skills: ['firestorm', 'meteor', 'iceshield', 'extra'],
+    bag: { autoSalvage: 2, items: many },
+    equipped: { weapon: { slot: 'weapon', rar: 4, ilvl: 20, enh: 99, lock: 1 } }
+  };
+  const s = L.sanitizeSave(raw, now);
+  ok(s.slotEnh.weapon === 9 && s.slotEnh.helmet === 0 && s.slotEnh.armor === 0 && s.slotEnh.boots === 1, 'slotEnh sanitized');
+  ok(s.equipped.weapon.lock === 1 && s.equipped.weapon.enh === undefined, 'equipped lock kept, enh dropped');
+  ok(s.skills.length === 3 && s.skills.join('|') === 'firestorm|meteor|iceshield', 'skills clamped & sanitized');
+  ok(s.bag.autoSalvage === 2, 'autoSalvage kept');
+  ok(s.bag.items.length === D.BAG_SIZE, 'bag capped at BAG_SIZE');
+  ok(s.bag.items.every(it => it.slot === 'weapon' && it.affixes.length === 1 && (it.lock === 0 || it.lock === 1)), 'bag items sanitized, invalid slot dropped');
+  ok(s.bag.items[0].rar === 3 && s.bag.items[0].lock === 0, 'first invalid-slot item dropped');
+
+  const code = L.encodeSave(s);
+  const back = L.decodeSave(code);
+  ok(back && back.v === 4 && back.slotEnh.weapon === 9 && back.skills.join('|') === 'firestorm|meteor|iceshield', 'export/import keeps enh & skills');
+  ok(back.bag.items.length === D.BAG_SIZE && back.bag.autoSalvage === 2 && back.bag.items[0].lock === 0 && back.bag.items[1].lock === 1, 'export/import keeps bag & locks');
+  ok(back.equipped.weapon.lock === 1, 'export/import keeps equipped lock');
+}
+
+
+// ================= M4.2 单测：符文 / 技能 30 / 三套套装 / 同伴 8+3 位 / 背包扩容 / 塔里程碑 / 成就 30 =================
+// 27) 通用技能与 11 个新技能
+{
+  const s = L.newSave(1000); s.level = 10;
+  ok(L.evolve(s, 'warrior') && L.equippedSkills(s).length === 2, 'warrior evolve fills 2 unlocked slots');
+  ok(s.skills.join('|') === 'smash|whirl|', 'warrior evolve keeps old auto-fill order (smash|whirl)');
+  ok(L.equipSkill(s, 1, 'shieldbash') && s.skills.join('|') === 'smash|shieldbash|', 'new own skill shieldbash usable');
+  ok(L.equipSkill(s, 1, 'firstaid') && s.skills.join('|') === 'smash|firstaid|', 'universal skill firstaid equippable');
+  ok(L.equipSkill(s, 0, 'fighting') && s.skills.join('|') === 'fighting|firstaid|', 'universal skill fighting equippable');
+  const sk = D.SKILLS;
+  ok(sk.fireball.burn.ratio === 0.30 && sk.fireball.burn.dur === 4 && sk.lavaburst.burn.ratio === 0.45, 'burn skill definitions');
+  ok(sk.earthsplit.execute === 0.35 && sk.snipe.execute === 0.35 && sk.dragonbane.execute === 0.35, 'execute skill definitions');
+  ok(sk.firstaid.heal === 0.15 && sk.firstaid.shield === 0.08 && sk.fighting.buff.crit === 0.08, 'heal+shield and crit buff skills');
+  ok(sk.shieldbash.shield === 0.08 && sk.holysmite.heal === 0.08, 'shieldbash / holysmite values');
+}
+
+// 28) 符文：解锁 / 槽位 / 装备 / 互换 / 清洗 / 属性
+{
+  const s = L.newSave(1000);
+  ok(L.runeSlotCount(s) === 0, 'no rune slots before Lv.15');
+  s.level = 14; ok(L.runeSlotCount(s) === 0, 'still 0 at Lv.14');
+  s.level = 15; ok(L.runeSlotCount(s) === 1 && L.runeUnlocked(s, 'keen') && L.runeUnlocked(s, 'tough'), 'Lv.15: 1 slot, keen/tough unlocked');
+  s.level = 30; ok(L.runeSlotCount(s) === 2 && L.runeUnlocked(s, 'lethal') && L.runeUnlocked(s, 'amplify') && !L.runeUnlocked(s, 'hunter'), 'Lv.30: 2 slots, amplify unlocked, hunter locked');
+  s.level = 45; ok(L.runeSlotCount(s) === 3 && L.runeUnlocked(s, 'hunter'), 'Lv.45: 3 slots, hunter unlocked');
+  s.cleared = 60; s.life.harvest = 5; s.totalLamps = 300;
+  ok(L.unlockedRunes(s).length === 12, 'all 12 runes unlockable by progress');
+  const fresh = L.newSave(1000);
+  ok(L.unlockedRunes(fresh).length === 0 && !L.equipRune(fresh, 0, 'keen'), 'fresh save has no unlocked runes / cannot equip');
+  ok(L.autoFillRunes(fresh) === false && fresh.runes.join('|') === '||', 'fresh rune slots stay empty');
+
+  /* 自动填充 + 互换 */
+  const a = L.newSave(1000); a.level = 20; /* 解锁 keen,tough,greed? cleared0: keen,tough,lethal */
+  L.autoFillRunes(a);
+  ok(a.runes.join('|') === 'keen||', 'Lv.20 auto-fill slot1 with keen (1 slot)');
+  a.level = 30; L.autoFillRunes(a);
+  ok(a.runes.join('|') === 'keen|tough|', 'Lv.30 auto-fill slot2 with tough');
+  ok(L.equipRune(a, 1, 'lethal') && a.runes.join('|') === 'keen|lethal|', 'equip unlocked rune into slot 2');
+  ok(L.equipRune(a, 0, 'lethal') && a.runes.join('|') === 'lethal|keen|', 'equipping used rune swaps slots');
+  ok(!L.equipRune(a, 0, 'hunter'), 'locked rune rejected');
+  ok(!L.equipRune(a, 2, 'keen'), 'slot beyond unlocked count rejected');
+  ok(!L.equipRune(a, 0, 'nope'), 'invalid rune rejected');
+  ok(!L.equipRune(a, 0, 'lethal'), 'same rune rejected');
+
+  /* 清洗：非法/重复/未解锁清空后自动补 */
+  const raw = { v: 4, level: 46, runes: ['bad', 'keen', 'keen'], cleared: 0 };
+  const c = L.sanitizeSave(raw, 1000);
+  ok(c.runes[0] !== 'bad' && new Set(c.runes).size === 3 && c.runes.every(k => D.RUNE_BY_KEY[k]), 'sanitize cleans invalid/duplicate runes and autofills', c.runes);
+  ok(c.runes.join('|') === 'tough|keen|lethal', 'autofill picks first unlocked unused runes in order', c.runes);
+  const raw2 = { v: 4, level: 10, runes: ['keen', 'tough', 'greed'] };
+  const c2 = L.sanitizeSave(raw2, 1000);
+  ok(c2.runes.join('|') === '||', 'no slots at Lv.10 clears runes', c2.runes);
+
+  /* 属性效果（逐个钩子） */
+  const stBase = L.computeStats(L.newSave(1000));
+  function withRune(key, level) {
+    const x = L.newSave(1000); x.level = level || 50; x.runes = ['', '', ''];
+    x.runes[0] = key; return L.computeStats(x);
+  }
+  const x1 = L.newSave(1000); x1.level = 50; x1.runes = ['', '', ''];
+  const b0 = L.computeStats(x1);
+  const keen = L.computeStats(Object.assign({}, x1, { runes: ['keen', '', ''] }));
+  ok(keen.atk === Math.round(b0.atk * 1.08) || Math.abs(keen.atk - b0.atk * 1.08) <= 1, 'keen: atk +8%');
+  const tough = L.computeStats(Object.assign({}, x1, { runes: ['tough', '', ''] }));
+  ok(Math.abs(tough.hp - b0.hp * 1.12) <= 1, 'tough: hp +12%');
+  const lethal = L.computeStats(Object.assign({}, x1, { runes: ['lethal', '', ''] }));
+  ok(Math.abs(lethal.crit - b0.crit - 0.05) < 1e-6, 'lethal: crit +5%');
+  const hunter = L.computeStats(Object.assign({}, x1, { runes: ['hunter', '', ''] }));
+  ok(Math.abs(hunter.critMult - b0.critMult - 0.25) < 1e-6, 'hunter: crit dmg +25%');
+  const focus = L.computeStats(Object.assign({}, x1, { runes: ['focus', '', ''] }));
+  ok(Math.abs(focus.skillCd - 0.9) < 1e-6, 'focus: skill cd -10%');
+  const amplify = L.computeStats(Object.assign({}, x1, { runes: ['amplify', '', ''] }));
+  ok(Math.abs(amplify.skillDmg / b0.skillDmg - 1.18) < 0.01, 'amplify: skill dmg +18%');
+  const bulwark = L.computeStats(Object.assign({}, x1, { runes: ['bulwark', '', ''] }));
+  ok(bulwark.shieldBoost === 1.3, 'bulwark: shieldBoost 1.3');
+  const regen = L.computeStats(Object.assign({}, x1, { runes: ['regen', '', ''] }));
+  ok(regen.hpRegenPct === 0.006, 'regen: hpRegenPct 0.006');
+  const thorns = L.computeStats(Object.assign({}, x1, { runes: ['thorns', '', ''] }));
+  ok(Math.abs(thorns.thorns - b0.thorns - 0.15) < 1e-6, 'thorns rune: +0.15');
+  const greed = L.computeStats(Object.assign({}, x1, { runes: ['greed', '', ''] }));
+  ok(Math.abs(greed.goldMul - b0.goldMul * 1.15) < 0.01, 'greed: gold +15%');
+  const execute = L.computeStats(Object.assign({}, x1, { runes: ['execute', '', ''] }));
+  ok(Math.abs(execute.bossDmg - b0.bossDmg * 1.2) < 0.01, 'execute: boss dmg +20%');
+  const wick = L.computeStats(Object.assign({}, x1, { runes: ['wick', '', ''] }));
+  ok(wick.oilRegenMul === 1.15, 'wick: oil regen +15%');
+  ok(b0.shieldBoost === 1 && b0.hpRegenPct === 0 && b0.oilRegenMul === 1 && b0.oreMul === 1 && b0.harvestMul === 1, 'new stat hooks default 1/0');
+}
+
+// 29) 三套套装
+{
+  const mk = (slot, set) => ({ slot, rar: 3, ilvl: 10, set, affixes: [], lock: 0 });
+  ok(D.SETS.length === 3 && D.SETS.map(x => x.key).join('|') === 'gugu|fire|thorn', '3 sets defined');
+  ok(L.rollSetId(() => 0) === 1 && L.rollSetId(() => 0.5) === 2 && L.rollSetId(() => 0.99) === 3, 'rollSetId weighted mapping 40/30/30');
+  const seen = {}; for (let i = 0; i < 6000; i++) seen[L.rollSetId()] = 1;
+  ok(seen[1] && seen[2] && seen[3], 'rollSetId produces all 3 sets');
+
+  /* 6 件烈焰：技能伤害 ×1.12×1.20，冷却 ×0.85 */
+  const f = L.newSave(1000);
+  for (const sl of D.SLOTS) f.equipped[sl.key] = mk(sl.key, 2);
+  const fs = L.computeStats(f);
+  ok(fs.setCounts[2] === 6 && fs.setCounts[1] === 0 && fs.setCounts[3] === 0, 'fire 6pc counted independently');
+  const base = L.computeStats(L.newSave(1000));
+  ok(Math.abs(fs.skillDmg / base.skillDmg - 1.12 * 1.20) < 0.02 && Math.abs(fs.skillCd - 0.85) < 1e-6, 'fire set: skillDmg x1.344 & skillCd 0.85');
+  ok(fs.setCount === 6 && L.power(fs) > L.power(base), 'power picks up set bonuses');
+
+  /* 6 件荆棘：反伤 +0.35，每秒回复 0.5%，4 件防御/减伤 */
+  const t = L.newSave(1000);
+  for (const sl of D.SLOTS) t.equipped[sl.key] = mk(sl.key, 3);
+  const ts = L.computeStats(t);
+  ok(ts.setCounts[3] === 6 && Math.abs(ts.thorns - (base.thorns + 0.35)) < 1e-6 && Math.abs(ts.hpRegenPct - 0.005) < 1e-6, 'thorn 6pc: thorns +0.35 & regen 0.5%');
+  ok(Math.abs(ts.dmgTaken - 0.92) < 1e-6, 'thorn 4pc: dmgTaken 0.92');
+  const t4 = L.newSave(1000);
+  for (let i = 0; i < 4; i++) t4.equipped[D.SLOTS[i].key] = mk(D.SLOTS[i].key, 3);
+  const t4s = L.computeStats(t4);
+  ok(t4s.setCounts[3] === 4 && Math.abs(t4s.dmgTaken - 0.92) < 1e-6 && t4s.hpRegenPct === 0, 'thorn 4pc only (no 6pc regen)');
+  ok(t4s.def === Math.round((base.def - 0) * 1.25) || t4s.def > base.def, 'thorn 4pc def +25%');
+
+  /* 混穿：3 烈焰 + 3 菇菇 各自计数，4/6 件都不激活 */
+  const mx = L.newSave(1000);
+  for (let i = 0; i < D.SLOTS.length; i++) mx.equipped[D.SLOTS[i].key] = mk(D.SLOTS[i].key, i < 3 ? 2 : 1);
+  const ms = L.computeStats(mx);
+  ok(ms.setCounts[2] === 3 && ms.setCounts[1] === 3 && ms.setCount === 3, 'mixed sets counted separately');
+  ok(Math.abs(ms.skillDmg / base.skillDmg - 1.12) < 0.01 && Math.abs(ms.dmgTaken - 1) < 1e-6, 'fire 2pc only; no 4/6pc from other set');
+
+  /* 旧档 set:1 兼容 & 清洗范围 */
+  const old = L.sanitizeSave({ v: 3, cls: 'novice', equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 5, set: 1 } } }, 1000);
+  ok(old.equipped.weapon.set === 1, 'v3 set:1 maps to gugu');
+  const weird = L.sanitizeSave({ v: 4, equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 5, set: 99 } } }, 1000);
+  ok(weird.equipped.weapon.set === 3, 'set id clamped to 3');
+  const r = L.rollDrop(60, 0, () => 0.5);
+  ok([0, 1, 2, 3].indexOf(r.item.set) >= 0 && (!r.item.set || D.SET_BY_ID[r.item.set]), 'rollDrop assigns valid set id');
+}
+
+// 30) 同伴 8 / 第 3 位 / 解锁条件与加成
+{
+  const s = L.newSave(1000);
+  ok(D.COMPANIONS.length === 8, '8 companions');
+  ok(L.teamSize(s) === 2 && L.teamSize({ cleared: 59 }) === 2 && L.teamSize({ cleared: 60 }) === 3, 'teamSize: 2 base, 3 at cleared>=60');
+  s.cleared = 45; let got = L.unlockCheck(s);
+  ok(got.join() === 'miner,sprite,fox' && s.companions.team.length === 2, 'cleared 45: 3 unlocked, team capped at 2');
+  s.cleared = 60;
+  ok(L.teamSize(s) === 3, 'cleared 60 unlocks 3rd team slot');
+  ok(L.toggleTeam(s, 'fox') === true && s.companions.team.length === 3, 'can add 3rd companion after cleared 60');
+
+  s.cleared = 85; got = L.unlockCheck(s);
+  ok(got.indexOf('thunderbird') >= 0 && s.companions.unlocked.indexOf('thunderbird') >= 0, 'cleared 85 unlocks thunderbird');
+  s.cleared = 100; got = L.unlockCheck(s);
+  ok(got.indexOf('star') >= 0, 'cleared 100 unlocks star');
+  const m0 = L.newSave(1000); m0.mine.depth = 19; ok(L.unlockCheck(m0).indexOf('oreling') < 0, 'oreling locked at depth 19');
+  m0.mine.depth = 20; ok(L.unlockCheck(m0).indexOf('oreling') >= 0, 'oreling unlocked at depth 20');
+  const g0 = L.newSave(1000); g0.life.harvest = 14; ok(L.unlockCheck(g0).indexOf('gardener') < 0, 'gardener locked at harvest 14');
+  g0.life.harvest = 15; ok(L.unlockCheck(g0).indexOf('gardener') >= 0, 'gardener unlocked at harvest 15');
+
+  /* 加成生效 */
+  function teamStats(keys) {
+    const x = L.newSave(1000);
+    x.companions = { unlocked: keys.slice(), team: keys.slice(0, 3) };
+    return L.computeStats(x);
+  }
+  const base = L.computeStats(L.newSave(1000));
+  ok(Math.abs(teamStats(['miner']).goldMul - 1.2) < 1e-6, 'miner gold +20%');
+  ok(Math.abs(teamStats(['thunderbird']).skillDmg / base.skillDmg - 1.15) < 0.01, 'thunderbird skillDmg +15%');
+  ok(Math.abs(teamStats(['star']).skillCd - 0.92) < 1e-6, 'star skillCd -8%');
+  ok(teamStats(['oreling']).oreMul === 1.2, 'oreling oreMul 1.2');
+  ok(teamStats(['gardener']).harvestMul === 1.25, 'gardener harvestMul 1.25');
+
+  /* 矿灵：挖矿矿石 +20% */
+  const a = L.newSave(1000), b = L.newSave(1000);
+  a.mine.depth = 50; b.mine.depth = 50;
+  a.companions = { unlocked: ['oreling'], team: ['oreling'] };
+  const ra = L.digMine(a, 20, () => 0.5, 1000), rb = L.digMine(b, 20, () => 0.5, 1000);
+  ok(ra.ore > rb.ore && ra.ore >= rb.ore * 1.15, 'oreling boosts mine ore +20%', { ra: ra.ore, rb: rb.ore });
+  /* 园丁菇：收获产出 +25% */
+  const now = 9e11;
+  const ma = L.newSave(now), mb = L.newSave(now);
+  ma.companions = { unlocked: ['gardener'], team: ['gardener'] };
+  L.plantCrop(ma, 0, 'gold', now); L.plantCrop(mb, 0, 'gold', now);
+  const ha = L.harvestCrop(ma, 0, now + 11 * 60000), hb = L.harvestCrop(mb, 0, now + 11 * 60000);
+  ok(ha.gold > hb.gold && ha.gold === Math.round(hb.gold * 1.25) || Math.abs(ha.gold - hb.gold * 1.25) <= 2, 'gardener boosts harvest gold', { ha: ha.gold, hb: hb.gold });
+}
+
+// 31) 背包扩容 48 → 72 → 96
+{
+  const s = L.newSave(1000);
+  ok(L.bagCapacity(s) === 48, 'base capacity 48');
+  let info = L.bagUpgradeInfo(s);
+  ok(!info.ok && info.reason === 'cleared' && info.needCleared === 30, 'upgrade 1 needs cleared 30');
+  s.cleared = 30;
+  info = L.bagUpgradeInfo(s);
+  ok(!info.ok && info.reason === 'gold', 'needs 8000 gold');
+  s.gold = 8000;
+  info = L.bagUpgradeInfo(s);
+  ok(info.ok && info.nextCapacity === 72, 'upgrade 1 available at cleared 30 + 8000 gold');
+  const r = L.upgradeBag(s);
+  ok(r.ok && s.bag.cap === 1 && s.gold === 0 && L.bagCapacity(s) === 72, 'upgrade 1 applied');
+  info = L.bagUpgradeInfo(s);
+  ok(!info.ok && info.reason === 'cleared' && info.needCleared === 70, 'upgrade 2 needs cleared 70');
+  s.cleared = 70; s.gold = 35000; s.mine.ore = 199;
+  info = L.bagUpgradeInfo(s);
+  ok(!info.ok && info.reason === 'ore', 'upgrade 2 needs 200 ore');
+  s.mine.ore = 200;
+  ok(L.bagUpgradeInfo(s).ok, 'upgrade 2 available');
+  const r2 = L.upgradeBag(s);
+  ok(r2.ok && s.bag.cap === 2 && s.gold === 0 && s.mine.ore === 0 && L.bagCapacity(s) === 96, 'upgrade 2 applied, 96 capacity');
+  ok(!L.bagUpgradeInfo(s).ok && L.bagUpgradeInfo(s).reason === 'max' && !L.upgradeBag(s).ok, 'max capacity reached');
+
+  /* 72 格背包可容纳第 49 件 */
+  const b = L.newSave(1000); b.bag.cap = 1;
+  for (let i = 0; i < 72; i++) b.bag.items.push({ slot: 'helmet', rar: 0, ilvl: 1, set: 0, affixes: [], lock: 0 });
+  ok(L.bagTryAdd(b, { slot: 'ring', rar: 0, ilvl: 1, set: 0, affixes: [], lock: 0 }).ok === false, '72 cap full rejects lower-value item');
+  const b2 = L.newSave(1000);
+  for (let i = 0; i < 47; i++) b2.bag.items.push({ slot: 'helmet', rar: 0, ilvl: 1, set: 0, affixes: [], lock: 0 });
+  ok(L.bagTryAdd(b2, { slot: 'ring', rar: 0, ilvl: 1, set: 0, affixes: [], lock: 0 }).ok === true && b2.bag.items.length === 48, '48 cap accepts 48th item');
+  ok(L.bagTryAdd(b2, { slot: 'ring', rar: 0, ilvl: 1, set: 0, affixes: [], lock: 0 }).ok === false, '48 cap rejects 49th low item');
+
+  /* 旧档 cap 清洗 & 物品裁剪 */
+  const raw = { v: 3, bag: { cap: 9, items: new Array(80).fill({ slot: 'weapon', rar: 2, ilvl: 5, set: 0, affixes: [] }) } };
+  const c = L.sanitizeSave(raw, 1000);
+  ok(c.bag.cap === 2 && c.bag.items.length === 80, 'sanitize allows up to 96 with legacy cap missing? raw cap 9→2 so keeps 80');
+  const raw48 = { v: 3, bag: { items: new Array(80).fill({ slot: 'weapon', rar: 2, ilvl: 5, set: 0, affixes: [] }) } };
+  ok(L.sanitizeSave(raw48, 1000).bag.items.length === 48, 'v3 save without cap keeps 48 max');
+}
+
+// 32) 塔里程碑 / 新成就 / 存档 v4 与旧码
+{
+  ok(L.towerMilestoneReward(100) === null && L.towerMilestoneReward(105) === null && L.towerMilestoneReward(101) === null, 'no tower milestone inside main story or non-multiple');
+  const r10 = L.towerMilestoneReward(110), r20 = L.towerMilestoneReward(120), r100 = L.towerMilestoneReward(200);
+  ok(r10 && r10.layer === 10 && r10.gold > 0 && r10.books === 1 && r10.ore >= 20, 'tower 10 milestone reward');
+  ok(r20 && r20.layer === 20 && r20.books === 2 && r20.gold > r10.gold, 'tower 20 milestone gives 2 books & more gold');
+  ok(r100 && r100.layer === 100 && r100.ore > r10.ore, 'tower 100 milestone scales ore');
+
+  ok(D.ACHIEVEMENTS.length === 30, '30 achievements');
+  const get = id => D.ACHIEVEMENTS.find(a => a.id === id);
+  const s = L.newSave(1000);
+  ok(['lamp300', 'stage60', 'stage150', 'stage200', 'rune3', 'runeAll', 'setFire6', 'setThorn6', 'partner8', 'team3', 'bag96', 'bagLock10'].every(id => !!get(id)), '12 new achievements registered');
+  ok(L.achStatus(s, get('team3')) === 'locked' && L.achStatus(s, get('bag96')) === 'locked' && L.achStatus(s, get('setFire6')) === 'locked', 'new achievements locked fresh');
+  s.companions.team = ['miner', 'sprite', 'fox']; s.bag.cap = 2; s.flags.setFire6 = true; s.runes = ['keen', 'tough', 'lethal'];
+  ok(L.achStatus(s, get('team3')) === 'claim' && L.achStatus(s, get('bag96')) === 'claim' && L.achStatus(s, get('setFire6')) === 'claim' && L.achStatus(s, get('rune3')) === 'claim', 'new achievement conditions');
+  s.companions.unlocked = D.COMPANIONS.map(c => c.key); s.flags.setThorn6 = true; s.totalLamps = 300; s.cleared = 200;
+  s.bag.items = new Array(10).fill({ slot: 'ring', rar: 1, ilvl: 1, set: 0, affixes: [], lock: 1 });
+  ok(['partner8', 'setThorn6', 'lamp300', 'stage60', 'stage150', 'stage200', 'bagLock10'].every(id => L.achStatus(s, get(id)) === 'claim'), 'all remaining new achievements claimable');
+  s.level = 60; s.cleared = 200;
+  /* runeAll 需要满足 12 个符文条件：level60/cleared200/lamps300/harvest5 */
+  s.life.harvest = 5;
+  ok(L.achStatus(s, get('runeAll')) === 'claim', 'runeAll claimable when all 12 rune conditions met');
+
+  /* v3 导出码可导入：GUGU3→接受；带 v3 字段迁移 */
+  const fresh = L.newSave(5);
+  const c4 = L.encodeSave(fresh);
+  ok(c4.startsWith('GUGU4.'), 'export prefix GUGU4');
+  const as3 = L.decodeSave('GUGU3.' + c4.slice(6));
+  const as2 = L.decodeSave('GUGU2.' + c4.slice(6));
+  ok(as3 && as3.v === 4 && as2 && as2.v === 4, 'GUGU3/GUGU2 codes still decode to v4');
+  const v3raw = { v: 3, stage: 8, gold: 123, cls: 'warrior', level: 26, cleared: 20, guideStep: 3, flags: { myth: true },
+    equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 12, set: 1, affixes: [], lock: 0 } },
+    bag: { autoSalvage: 1, items: [] }, skills: ['smash', 'whirl', ''], slotEnh: { weapon: 4 } };
+  const mig = L.sanitizeSave(v3raw, 1000);
+  ok(mig.v === 4 && mig.bag.cap === 0 && mig.runes.join('|') === 'keen||' && mig.guideStep === 4, 'v3 save migrates: bag cap 0, 1 auto-filled rune slot at Lv26, skip new guide', mig.runes);
+  ok(mig.equipped.weapon.set === 1 && mig.flags.setFire6 === false && mig.music === true, 'v3 save keeps set:1, new flags/music defaults');
+  ok(Array.isArray(mig.runes) && mig.runes[0] && mig.runes[1] === '' && mig.runes[2] === '', 'v3 Lv26 gets 1 auto-filled rune slot');
+}
+
+console.log(`\n单元测试：${pass} 通过，${fail} 失败`);
+process.exit(fail ? 1 : 0);

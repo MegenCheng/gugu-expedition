@@ -1,0 +1,1085 @@
+/* 菇菇远征 v1.0 —— 纯数值逻辑（浏览器与 Node 共用；不碰 DOM） */
+(function (root) {
+  'use strict';
+  var D = root.GG.data;
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function round1(n) { return Math.round(n * 10) / 10; }
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function round3(n) { return Math.round(n * 1000) / 1000; }
+
+  /* ================= 稀有度与掉落 ================= */
+  function rarityWeights(lampLv) {
+    return [
+      Math.max(8, 70 - lampLv * 4),
+      22 + lampLv * 1.2,
+      6 + lampLv * 1.6,
+      1.5 + lampLv * 1.1,
+      0.3 + lampLv * 0.55,
+      0.03 + lampLv * 0.22
+    ];
+  }
+  function rollRarity(lampLv, rng) {
+    rng = rng || Math.random;
+    var w = rarityWeights(lampLv), total = 0, i;
+    for (i = 0; i < w.length; i++) total += w[i];
+    var r = rng() * total;
+    for (i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return i; }
+    return 0;
+  }
+  function rarityChanceAtLeast(lampLv, minRar) {
+    var w = rarityWeights(lampLv), total = 0, hi = 0;
+    for (var i = 0; i < w.length; i++) { total += w[i]; if (i >= minRar) hi += w[i]; }
+    return hi / total;
+  }
+
+  function affixValue(k, ilvl, rng) {
+    var v = 0.85 + 0.3 * rng();
+    switch (k) {
+      case 'atk': return Math.max(1, Math.round((2 + 0.45 * ilvl) * v));
+      case 'hp': return Math.max(1, Math.round((15 + 3.5 * ilvl) * v));
+      case 'def': return Math.max(1, Math.round((1 + 0.18 * ilvl) * v));
+      case 'crit': return round1((0.6 + 0.03 * ilvl) * v);
+      case 'critDmg': return Math.round((3 + 0.25 * ilvl) * v);
+      case 'spd': return round2((0.02 + 0.0008 * ilvl) * v);
+      case 'lifesteal': return round2(Math.min(4, (0.3 + 0.012 * ilvl) * v));
+    }
+    return 0;
+  }
+
+  /* 生成一件装备；pity 为当前保底计数，返回 { item, pity } */
+  /* 出套装时按权重选 1 菇菇 / 2 烈焰 / 3 荆棘 */
+  function rollSetId(rng) {
+    rng = rng || Math.random;
+    var w = D.SET_PICK, total = 0, i, r;
+    for (i = 0; i < w.length; i++) total += w[i];
+    r = rng() * total;
+    for (i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return i + 1; }
+    return 1;
+  }
+  function rollDrop(lampLv, pity, rng, minRar) {
+    rng = rng || Math.random;
+    lampLv = clamp(Math.floor(lampLv || 1), 1, 999);
+    pity = Math.max(0, Math.floor(pity || 0));
+    var rar = rollRarity(lampLv, rng);
+    if (minRar) rar = Math.max(rar, clamp(Math.floor(minRar), 0, D.RARITIES.length - 1));
+    if (pity + 1 >= D.PITY_MAX) rar = Math.max(rar, 3);
+    var newPity = rar >= 3 ? 0 : pity + 1;
+    var slot = D.SLOTS[Math.floor(rng() * D.SLOTS.length)];
+    var item = { slot: slot.key, rar: rar, ilvl: lampLv, set: 0, affixes: [], lock: 0 };
+    if (rar >= 2 && rng() < D.SET_CHANCE) item.set = rollSetId(rng);
+    var n = D.RARITIES[rar].affixes;
+    if (n > 0) {
+      var pool = D.AFFIXES.map(function (a) { return a.key; });
+      for (var i = 0; i < n && pool.length; i++) {
+        var k = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+        item.affixes.push({ k: k, v: affixValue(k, item.ilvl, rng) });
+      }
+    }
+    return { item: item, pity: newPity };
+  }
+  function rollItem(lampLv, rng) { return rollDrop(lampLv, 0, rng).item; }
+
+  /* ================= 装备属性 ================= */
+  function itemStats(item, enh) {
+    var slot = D.SLOT_BY_KEY[item.slot] || D.SLOTS[0];
+    var r = D.RARITIES[item.rar] || D.RARITIES[0];
+    var lv = item.ilvl || 1, step = D.BAL.enhStep;
+    enh = Math.max(0, Math.floor(Number(enh) || 0));
+    var base, add;
+    switch (slot.key) {
+      case 'weapon':
+        base = (4 + lv * 1.6) * r.mult; add = Math.max(1, Math.round(base * step));
+        return { key: 'atk', value: Math.round(base) + add * enh };
+      case 'helmet':
+        base = (30 + lv * 10) * r.mult; add = Math.max(1, Math.round(base * step));
+        return { key: 'hp', value: Math.round(base) + add * enh };
+      case 'armor':
+        base = (2 + lv * 0.55) * r.mult; add = Math.max(1, Math.round(base * step));
+        return { key: 'def', value: Math.round(base) + add * enh };
+      case 'boots':
+        base = (0.05 + lv * D.BAL.bootsSpdLin) * r.mult;
+        return { key: 'spd', value: round2(base * (1 + step * enh)) };
+      case 'necklace':
+        base = (1.5 + lv * 0.14) * r.mult; add = Math.max(0.1, round1(base * step));
+        return { key: 'crit', value: round1(base + add * enh) };
+      case 'ring':
+        base = (2 + lv * D.BAL.ringPctLin) * r.mult; add = Math.max(1, Math.round(base * step));
+        return { key: 'atkPct', value: Math.round(base) + add * enh };
+    }
+    return { key: 'atk', value: 1 };
+  }
+
+  function statText(key, value) {
+    if (key === 'crit' || key === 'atkPct') return D.STAT_LABEL[key] + ' +' + (Math.round(value * 10) / 10) + '%';
+    if (key === 'spd') return D.STAT_LABEL[key] + ' +' + value.toFixed(2);
+    return D.STAT_LABEL[key] + ' +' + value;
+  }
+  function statShort(key, value) {
+    if (key === 'crit' || key === 'atkPct') return D.STAT_SHORT[key] + ' ' + (Math.round(value * 10) / 10) + '%';
+    if (key === 'spd') return D.STAT_SHORT[key] + ' ' + value.toFixed(2);
+    return D.STAT_SHORT[key] + ' ' + value;
+  }
+  function affixText(a) {
+    var name = (D.AFFIX_BY_KEY[a.k] || { name: a.k }).name;
+    if (a.k === 'crit' || a.k === 'critDmg' || a.k === 'lifesteal') return name + ' +' + a.v + '%';
+    if (a.k === 'spd') return name + ' +' + Number(a.v).toFixed(2);
+    return name + ' +' + a.v;
+  }
+
+  /* ================= 英雄属性 ================= */
+  function computeStats(save) {
+    var B = D.BASE, LG = D.LEVEL_GAIN;
+    var f = { atk: 0, hp: 0, def: 0, spd: 0, crit: 0 };
+    var pctAtk = 0, pctHp = 0, critAdd = 0, critMultAdd = 0, lifesteal = 0, thorns = 0;
+    var regenPct = 0, shieldBoost = 1, oilRegenMul = 1, oreMul = 1, harvestMul = 1;
+    var mul = { atk: 1, hp: 1, def: 1, spd: 1, dmgTaken: 1, skillDmg: 1, skillCd: 1, bossDmg: 1, goldMul: 1 };
+    var setCounts = {}, setCount = 0, i;
+    D.SETS.forEach(function (x) { setCounts[x.id] = 0; });
+    var eq = save.equipped || {};
+    var slotEnh = save.slotEnh || {};
+
+    function applyMods(mo) {
+      if (!mo) return;
+      if (mo.atkMul) mul.atk *= mo.atkMul;
+      if (mo.hpMul) mul.hp *= mo.hpMul;
+      if (mo.defMul) mul.def *= mo.defMul;
+      if (mo.spdMul) mul.spd *= mo.spdMul;
+      if (mo.dmgTakenMul) mul.dmgTaken *= mo.dmgTakenMul;
+      if (mo.skillDmgMul) mul.skillDmg *= mo.skillDmgMul;
+      if (mo.skillCdMul) mul.skillCd *= mo.skillCdMul;
+      if (mo.bossDmgMul) mul.bossDmg *= mo.bossDmgMul;
+      if (mo.goldMul) mul.goldMul *= mo.goldMul;
+      if (mo.critAdd) critAdd += mo.critAdd;
+      if (mo.critMultAdd) critMultAdd += mo.critMultAdd;
+      if (mo.lifestealAdd) lifesteal += mo.lifestealAdd;
+      if (mo.thornsAdd) thorns += mo.thornsAdd;
+      if (mo.atkPct) pctAtk += mo.atkPct;
+      if (mo.hpPct) pctHp += mo.hpPct;
+      if (mo.shieldBoost) shieldBoost *= mo.shieldBoost;
+      if (mo.hpRegenPct) regenPct += mo.hpRegenPct;
+      if (mo.oilRegenMul) oilRegenMul *= mo.oilRegenMul;
+      if (mo.oreMul) oreMul *= mo.oreMul;
+      if (mo.harvestMul) harvestMul *= mo.harvestMul;
+    }
+
+    for (i = 0; i < D.SLOTS.length; i++) {
+      var slot = D.SLOTS[i], it = eq[slot.key];
+      if (!it) continue;
+      var st = itemStats(it, slotEnh[slot.key] || 0);
+      if (it.set && D.SET_BY_ID[it.set]) setCounts[it.set]++;
+      if (st.key === 'atkPct') pctAtk += st.value / 100;
+      else if (st.key === 'crit') f.crit += st.value / 100;
+      else f[st.key] += st.value;
+      var afs = it.affixes || [];
+      for (var j = 0; j < afs.length; j++) {
+        var a = afs[j];
+        if (a.k === 'atk') f.atk += a.v;
+        else if (a.k === 'hp') f.hp += a.v;
+        else if (a.k === 'def') f.def += a.v;
+        else if (a.k === 'spd') f.spd += a.v;
+        else if (a.k === 'crit') f.crit += a.v / 100;
+        else if (a.k === 'critDmg') critMultAdd += a.v / 100;
+        else if (a.k === 'lifesteal') lifesteal += a.v / 100;
+      }
+    }
+
+    D.SETS.forEach(function (set) {
+      var cnt = setCounts[set.id] || 0;
+      if (cnt > setCount) setCount = cnt;
+      for (var ri = 0; ri < set.rules.length; ri++) {
+        if (cnt >= set.rules[ri].pieces) applyMods(set.rules[ri]);
+      }
+    });
+
+    var cls = D.CLASSES[save.cls] || D.CLASSES.novice;
+    applyMods(cls.mods);
+    var team = (save.companions && save.companions.team) || [];
+    for (i = 0; i < team.length; i++) {
+      var c = D.COMPANION_BY_KEY[team[i]];
+      if (c) applyMods(c.mods);
+    }
+    var runeArr = Array.isArray(save.runes) ? save.runes : [];
+    for (i = 0; i < runeArr.length; i++) {
+      var rn = D.RUNE_BY_KEY[runeArr[i]];
+      if (rn) applyMods(rn.mods);
+    }
+
+    /* 矿山科技与技能等级（M3） */
+    var tech = (save.mine && save.mine.tech) || {};
+    D.MINE_TECH.forEach(function (t) {
+      var tl = tech[t.key] || 0;
+      if (!tl) return;
+      if (t.key === 'atk') mul.atk *= 1 + t.per * tl;
+      else if (t.key === 'hp') mul.hp *= 1 + t.per * tl;
+      else if (t.key === 'def') mul.def *= 1 + t.per * tl;
+      else if (t.key === 'gold') mul.goldMul *= 1 + t.per * tl;
+    });
+    var skLv = Math.max(1, Math.min(D.SKILL_LV_MAX, save.skillLv || 1));
+    if (skLv > 1) mul.skillDmg *= 1 + D.SKILL_LV_STEP * (skLv - 1);
+    if (D.BAL.skillScale) mul.skillDmg *= D.BAL.skillScale;
+
+    /* 多技能槽：已装备技能的等效频率 Σ(pwr / cd)，进入战力公式 */
+    var skillRate = 0;
+    for (i = 0; i < D.SKILL_SLOT_MAX; i++) {
+      var skKey = Array.isArray(save.skills) ? save.skills[i] : '';
+      var skDef = skKey ? D.SKILLS[skKey] : null;
+      if (skDef && skDef.cd > 0) skillRate += skDef.pwr / skDef.cd;
+    }
+    if (!Array.isArray(save.skills)) {
+      /* 兼容未经过 sanitize 的裸存档对象：按当前职业招牌技能估算 */
+      var own = D.CLASS_OWN_SKILLS[save.cls] || D.CLASS_OWN_SKILLS.novice;
+      var firstSk = D.SKILLS[own[0]];
+      if (firstSk) skillRate = firstSk.pwr / firstSk.cd;
+    }
+
+    var lv = Math.max(0, Math.min(D.LEVEL_CAP, (save.level || 1)) - 1);
+    var atk = (B.atk + f.atk + LG.atk * lv) * (1 + pctAtk) * mul.atk;
+    var hp = (B.hp + f.hp + LG.hp * lv) * (1 + pctHp) * mul.hp;
+    var def = (B.def + f.def + LG.def * lv) * mul.def;
+    var spd = Math.min(4.5, (B.spd + f.spd) * mul.spd);
+    var crit = Math.min(0.85, B.crit + f.crit + critAdd);
+    var critMult = B.critMult + critMultAdd;
+
+    return {
+      atk: Math.max(1, Math.round(atk)), hp: Math.max(1, Math.round(hp)), def: Math.round(def),
+      spd: round2(spd), crit: round3(crit), critMult: round2(critMult),
+      atkPct: pctAtk, setCount: setCount, setCounts: setCounts, skillRate: round3(skillRate),
+      dmgTaken: round3(mul.dmgTaken), skillDmg: round2(mul.skillDmg), skillCd: round2(mul.skillCd),
+      bossDmg: round2(mul.bossDmg), goldMul: round2(mul.goldMul),
+      lifesteal: round3(Math.min(0.3, lifesteal)), thorns: round2(thorns),
+      hpRegenPct: round3(regenPct), shieldBoost: round2(shieldBoost),
+      oilRegenMul: round2(oilRegenMul), oreMul: round2(oreMul), harvestMul: round2(harvestMul)
+    };
+  }
+
+  function power(st) {
+    var critFactor = 1 + st.crit * (st.critMult - 1);
+    var dps = st.atk * st.spd * critFactor;
+    /* 单技能（重击 1.8/5）时：skillRate × 2.5 = 0.9，与旧公式完全一致 */
+    var skillPart = st.atk * st.skillDmg / st.skillCd * (st.skillRate || 0) * 2.5;
+    return Math.round((dps + skillPart) * 2.3 + st.hp * 0.3 + st.def * 4.5 + st.lifesteal * 1200 + st.thorns * st.atk * 0.4);
+  }
+
+  /* ================= 花费与收益 ================= */
+  function enhanceCost(item, enh) {
+    var r = D.RARITIES[item.rar] || D.RARITIES[0];
+    var e = enh === undefined ? (item.enh || 0) : enh;
+    e = Math.max(0, Math.floor(Number(e) || 0));
+    return Math.round(D.BAL.enhBase * Math.pow(D.BAL.enhGrowth, e) * r.mult * (1 + D.BAL.enhIlvl * ((item.ilvl || 1) - 1)));
+  }
+  function lampUpgradeCost(lampLv) {
+    return Math.round(D.BAL.lampCostBase * Math.pow(1 + D.BAL.lampCostLin * (lampLv - 1), D.BAL.lampCostPow));
+  }
+  function oilCap(lampLv) {
+    return Math.min(D.OIL_CAP_MAX, D.OIL_CAP_BASE + (Math.max(1, lampLv) - 1) * D.OIL_CAP_PER_LAMP);
+  }
+  function salvageValue(item) {
+    var r = D.RARITIES[item.rar] || D.RARITIES[0];
+    return Math.round((6 + (item.ilvl || 1) * 3) * r.mult * (1 + 0.05 * ((item.affixes || []).length) + (item.set ? 0.3 : 0)));
+  }
+
+  /* ================= 关卡与敌人 ================= */
+  function isBossStage(stage) { return stage % 5 === 0; }
+  function isChapterBossStage(stage) { return stage <= D.TOTAL_STORY_STAGES && stage % D.STAGES_PER_CHAPTER === 0; }
+  function chapterOf(stage) { return Math.floor((stage - 1) / D.STAGES_PER_CHAPTER) + 1; }
+  function stageLabel(stage) {
+    if (stage > D.TOTAL_STORY_STAGES) return '无尽塔 ' + (stage - D.TOTAL_STORY_STAGES) + ' 层';
+    return chapterOf(stage) + '-' + ((stage - 1) % D.STAGES_PER_CHAPTER + 1) + ' 关';
+  }
+  function killGold(stage, isBoss, isChapterBoss) {
+    var B = D.BAL;
+    return Math.round(B.killGoldBase * Math.pow(1 + B.killGoldLin * (stage - 1), B.killGoldPow) * (isChapterBoss ? 8 : isBoss ? 6 : 1));
+  }
+  function stageClearGold(stage) {
+    var B = D.BAL;
+    return Math.round(B.clearGoldBase * Math.pow(1 + B.clearGoldLin * (stage - 1), B.clearGoldPow));
+  }
+  function expKill(stage, isBoss, isChapterBoss) {
+    var B = D.BAL;
+    return Math.round(B.expKillBase * Math.pow(1 + B.expKillLin * (stage - 1), B.expKillPow) * (isChapterBoss ? 8 : isBoss ? 6 : 1));
+  }
+  function expNeed(level) {
+    var B = D.BAL;
+    return Math.round(B.expNeedBase * Math.pow(1 + B.expNeedLin * (level - 1), B.expNeedPow));
+  }
+  function addExp(save, amount) {
+    if (save.level >= D.LEVEL_CAP) { save.exp = 0; return 0; }
+    save.exp += Math.max(0, Math.floor(amount));
+    var ups = 0;
+    while (save.level < D.LEVEL_CAP && save.exp >= expNeed(save.level)) {
+      save.exp -= expNeed(save.level);
+      save.level++; ups++;
+    }
+    if (save.level >= D.LEVEL_CAP) save.exp = 0;
+    return ups;
+  }
+  function offlineRate(stage) {
+    var B = D.BAL;
+    return round2(B.offlineBase * Math.pow(1 + B.offlineLin * (Math.max(1, stage) - 1), B.offlinePow));
+  }
+  function offlineGold(stage, elapsedSec) {
+    if (elapsedSec < D.OFFLINE_MIN_SEC) return 0;
+    return Math.floor(Math.min(elapsedSec, D.OFFLINE_CAP_SEC) * offlineRate(stage));
+  }
+
+  function enemyFor(stage, index) {
+    var B = D.BAL;
+    var boss = isBossStage(stage) && index === D.ENEMIES_PER_STAGE - 1;
+    var chap = boss && isChapterBossStage(stage);
+    var hp = B.enemyHpBase * Math.pow(1 + B.enemyHpLin * (stage - 1), B.enemyHpPow) * (chap ? B.chapterBossHpMul : boss ? B.bossHpMul : 1);
+    var atk = B.enemyAtkBase * Math.pow(1 + B.enemyAtkLin * (stage - 1), B.enemyAtkPow) * (chap ? B.chapterBossAtkMul : boss ? B.bossAtkMul : 1);
+    var kind;
+    if (boss) kind = 3;
+    else if (stage >= 51 && (stage + index) % 4 === 1) kind = 6;       /* 石甲虫（M4.3）：高血慢速高攻 */
+    else if (stage >= 31 && (stage + index) % 5 === 3) kind = 5;       /* 幽灵菇（M4.3）：高速低血、受击后冲刺 */
+    else if (stage >= 13 && (stage + index) % 2 === 0) kind = 4;       /* 暗夜蝙蝠 */
+    else kind = (stage + index) % 3;
+    var speed = boss ? (chap ? 42 : 46) : (kind === 4 ? 104 : 86 + Math.min(24, stage * 0.4));
+    var atkGap = 1, gold = killGold(stage, boss, chap);
+    if (kind === 5) { hp *= 0.85; speed *= 1.2; }
+    else if (kind === 6) { hp *= 1.5; atk *= 1.15; speed *= 0.75; gold = Math.round(gold * 1.15); atkGap = 1.2; }
+    return {
+      isBoss: boss, isChapterBoss: !!chap, kind: kind, speed: speed, atkGap: atkGap,
+      maxHp: Math.max(1, Math.round(hp)), atk: Math.max(1, Math.round(atk)),
+      exp: expKill(stage, boss, chap), gold: gold
+    };
+  }
+
+  /* ================= 职业与同伴 ================= */
+  function classOf(save) { return D.CLASSES[save.cls] || D.CLASSES.novice; }
+  function evolveInfo(save) {
+    var c = classOf(save);
+    if (c.evolves && save.level >= c.evolveLv) return { ok: true, options: c.evolves.slice(), evolveLv: c.evolveLv };
+    return { ok: false, options: (c.evolves || []).slice(), evolveLv: c.evolveLv || 0 };
+  }
+  function evolve(save, clsKey) {
+    var info = evolveInfo(save);
+    if (!info.ok || info.options.indexOf(clsKey) < 0) return false;
+    save.cls = clsKey;
+    autoFillSkills(save); /* 新解锁的技能槽/职业树新技能自动填充 */
+    return true;
+  }
+  /* 当前可上阵同伴位：基础 2 + 通关第 60 关后 +1 */
+  function teamSize(save) {
+    return D.TEAM_SIZE + (((save && save.cleared) || 0) >= D.TEAM_SLOTS_UNLOCK ? 1 : 0);
+  }
+  /* 解锁同伴：老的 4 只按 unlockStage，新 4 只按 unlock(save) 条件；返回新解锁的 key 列表 */
+  function unlockCheck(save) {
+    var out = [];
+    if (!save.companions) save.companions = { unlocked: [], team: [] };
+    var cap = teamSize(save);
+    for (var i = 0; i < D.COMPANIONS.length; i++) {
+      var c = D.COMPANIONS[i];
+      var ok = c.unlockStage !== undefined ? ((save.cleared || 0) >= c.unlockStage) : (typeof c.unlock === 'function' ? !!c.unlock(save) : false);
+      if (ok && save.companions.unlocked.indexOf(c.key) < 0) {
+        save.companions.unlocked.push(c.key);
+        if (save.companions.team.length < cap) save.companions.team.push(c.key);
+        out.push(c.key);
+      }
+    }
+    return out;
+  }
+  function toggleTeam(save, key) {
+    var comp = save.companions;
+    if (comp.unlocked.indexOf(key) < 0) return false;
+    var idx = comp.team.indexOf(key);
+    if (idx >= 0) { comp.team.splice(idx, 1); return true; }
+    if (comp.team.length >= teamSize(save)) return false;
+    comp.team.push(key);
+    return true;
+  }
+
+  /* ================= M4：多技能槽 ================= */
+  /* 职业自身技能（从当前职业沿 parent 往上拼接，靠前优先） */
+  function classSkillPool(clsKey) {
+    var out = [], key = clsKey, guard = 0;
+    while (key && D.CLASSES[key] && guard++ < 12) {
+      var own = D.CLASS_OWN_SKILLS[key] || [];
+      for (var i = 0; i < own.length; i++) if (D.SKILLS[own[i]] && out.indexOf(own[i]) < 0) out.push(own[i]);
+      key = D.CLASSES[key].parent;
+    }
+    if (out.length) {
+      for (var u = 0; u < D.UNIVERSAL_SKILLS.length; u++) {
+        if (out.indexOf(D.UNIVERSAL_SKILLS[u]) < 0) out.push(D.UNIVERSAL_SKILLS[u]);
+      }
+    }
+    return out;
+  }
+  /* 技能槽数：未转职 1 / 一转 2 / 进阶 3 */
+  function skillSlotCount(save) {
+    var c = D.CLASSES[(save && save.cls) || 'novice'] || D.CLASSES.novice;
+    return Math.min(D.SKILL_SLOT_MAX, 1 + (c.tier >= 1 ? 1 : 0) + (c.tier >= 2 ? 1 : 0));
+  }
+  function equippedSkills(save) {
+    var out = [], arr = (save && Array.isArray(save.skills)) ? save.skills : [];
+    for (var i = 0; i < D.SKILL_SLOT_MAX; i++) {
+      var sk = D.SKILLS[arr[i]];
+      if (sk) out.push({ slot: i, skill: sk });
+    }
+    if (!out.length && !Array.isArray(save && save.skills)) {
+      var own = D.CLASS_OWN_SKILLS[(save && save.cls) || 'novice'] || D.CLASS_OWN_SKILLS.novice;
+      var sig = D.SKILLS[own[0]];
+      if (sig) out.push({ slot: 0, skill: sig });
+    }
+    return out;
+  }
+  /* 清理并补满技能槽（迁移 / 转职 / 存档校验共用），返回是否发生变更 */
+  function autoFillSkills(save) {
+    if (!save) return false;
+    var changed = false, i, j;
+    if (!Array.isArray(save.skills)) { save.skills = []; changed = true; }
+    while (save.skills.length < D.SKILL_SLOT_MAX) { save.skills.push(''); changed = true; }
+    if (save.skills.length > D.SKILL_SLOT_MAX) { save.skills.length = D.SKILL_SLOT_MAX; changed = true; }
+    var slots = skillSlotCount(save), pool = classSkillPool(save.cls);
+    for (i = D.SKILL_SLOT_MAX - 1; i >= 0; i--) {
+      var k = save.skills[i];
+      if (i >= slots) { if (k) { save.skills[i] = ''; changed = true; } continue; }
+      if (!k) continue;
+      if (pool.indexOf(k) < 0 || save.skills.indexOf(k) !== i) { save.skills[i] = ''; changed = true; }
+    }
+    for (i = 0; i < slots; i++) {
+      if (save.skills[i]) continue;
+      for (j = 0; j < pool.length; j++) {
+        if (save.skills.indexOf(pool[j]) < 0) { save.skills[i] = pool[j]; changed = true; break; }
+      }
+    }
+    return changed;
+  }
+  /* 把 key 装到第 idx 槽；若 key 已在别的槽则两槽互换。返回是否成功 */
+  function equipSkill(save, idx, key) {
+    if (!save || !D.SKILLS[key]) return false;
+    if (!Array.isArray(save.skills)) autoFillSkills(save);
+    var slots = skillSlotCount(save), pool = classSkillPool(save.cls);
+    if (idx < 0 || idx >= slots || pool.indexOf(key) < 0) return false;
+    var cur = save.skills[idx] || '';
+    if (cur === key) return false;
+    var other = save.skills.indexOf(key);
+    if (other >= 0 && other < slots) save.skills[other] = cur;
+    save.skills[idx] = key;
+    return true;
+  }
+
+  /* ================= M4：背包与锁定 ================= */
+  function bagItems(save) { return (save && save.bag && save.bag.items) || []; }
+  function autoSalvageLine(save) {
+    var v = save && save.bag ? save.bag.autoSalvage : D.AUTO_SALVAGE_DEFAULT;
+    if (typeof v !== 'number' || isNaN(v)) v = D.AUTO_SALVAGE_DEFAULT;
+    return clamp(Math.floor(v), D.AUTO_SALVAGE_MIN, D.AUTO_SALVAGE_MAX);
+  }
+  function setAutoSalvage(save, v) {
+    if (!save.bag) save.bag = { autoSalvage: D.AUTO_SALVAGE_DEFAULT, items: [] };
+    var n = Number(v);
+    if (isNaN(n)) n = D.AUTO_SALVAGE_DEFAULT;
+    save.bag.autoSalvage = clamp(Math.floor(n), D.AUTO_SALVAGE_MIN, D.AUTO_SALVAGE_MAX);
+    return save.bag.autoSalvage;
+  }
+  function dropAutoSalvaged(save, item) {
+    var line = autoSalvageLine(save);
+    return line >= 0 && item.rar <= line;
+  }
+  /* 把 item 装到 slotKey 后的战力（不修改 save） */
+  function powerWithEquip(save, slotKey, item) {
+    var trial = {}, k;
+    for (k in save) if (Object.prototype.hasOwnProperty.call(save, k)) trial[k] = save[k];
+    trial.equipped = {};
+    for (var i = 0; i < D.SLOTS.length; i++) {
+      var key = D.SLOTS[i].key;
+      trial.equipped[key] = (save && save.equipped && save.equipped[key]) || null;
+    }
+    trial.equipped[slotKey] = item || null;
+    return power(computeStats(trial));
+  }
+  /* 背包某件装备的对比信息 */
+  function previewBagItem(save, idx) {
+    var items = bagItems(save), it = items[idx];
+    if (!it) return null;
+    var curP = power(computeStats(save)), newP = powerWithEquip(save, it.slot, it);
+    var cur = save.equipped ? save.equipped[it.slot] : null;
+    return { item: it, power: newP, current: curP, delta: newP - curP, better: newP > curP, slotLocked: !!(cur && cur.lock), value: salvageValue(it) };
+  }
+  function findLowestUnlocked(save) {
+    var items = bagItems(save), best = -1, bv = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].lock) continue;
+      var v = salvageValue(items[i]);
+      if (v < bv) { bv = v; best = i; }
+    }
+    return { idx: best, value: best >= 0 ? bv : 0 };
+  }
+  /* 尝试把 item 放入背包；满时：若包内有未锁定且价值更低的装备则分解它腾位，否则放不下 */
+  function bagTryAdd(save, item) {
+    var items = bagItems(save);
+    if (items.length < bagCapacity(save)) { items.push(item); return { ok: true, sold: 0, gold: 0 }; }
+    var selfVal = salvageValue(item), low = findLowestUnlocked(save);
+    var allowLower = low.idx >= 0 && (item.lock ? true : low.value < selfVal);
+    if (allowLower) {
+      var removed = items.splice(low.idx, 1)[0];
+      items.push(item);
+      return { ok: true, sold: 1, gold: low.value, removed: removed };
+    }
+    return { ok: false, sold: 0, gold: 0 };
+  }
+  /* 开灯 / 装备副本掉落判定（统一入口） */
+  function resolveDrop(save, item) {
+    var eq = save.equipped || {}, cur = eq[item.slot] || null;
+    var slotLocked = !!(cur && cur.lock);
+    var curP = power(computeStats(save));
+    var newP = powerWithEquip(save, item.slot, item);
+    var better = newP > curP;
+    var out = { action: 'salvaged', equipped: false, bagged: false, gold: 0, old: null, delta: 0, bagFull: false, locked: slotLocked, autoSold: 0, item: item };
+    if (better && !slotLocked) {
+      eq[item.slot] = item;
+      out.action = 'equipped'; out.equipped = true; out.delta = newP - curP; out.old = cur || null;
+      if (cur) {
+        if (dropAutoSalvaged(save, cur)) {
+          var g1 = salvageValue(cur); save.gold += g1; out.gold += g1;
+        } else {
+          var r1 = bagTryAdd(save, cur);
+          if (r1.ok) { if (r1.gold) { save.gold += r1.gold; out.gold += r1.gold; out.autoSold += r1.sold; } }
+          else { var g2 = salvageValue(cur); save.gold += g2; out.gold += g2; out.bagFull = true; }
+        }
+      }
+      return out;
+    }
+    /* 比当前弱（或部位已锁定）：走分解线 / 入包 */
+    if (!better && dropAutoSalvaged(save, item)) {
+      var g3 = salvageValue(item); save.gold += g3; out.gold += g3;
+      return out;
+    }
+    var r2 = bagTryAdd(save, item);
+    if (r2.ok) {
+      out.action = 'bagged'; out.bagged = true;
+      if (r2.gold) { save.gold += r2.gold; out.gold += r2.gold; out.autoSold += r2.sold; }
+      return out;
+    }
+    var g4 = salvageValue(item); save.gold += g4; out.gold += g4; out.bagFull = true;
+    return out;
+  }
+  /* 手动把背包第 idx 件换到身上：新装备上身、旧装备进包（净格数不变） */
+  function equipFromBag(save, idx) {
+    var items = bagItems(save), it = items[idx];
+    if (!it) return { ok: false, reason: 'index' };
+    var before = power(computeStats(save));
+    items.splice(idx, 1);
+    var old = (save.equipped && save.equipped[it.slot]) || null;
+    save.equipped[it.slot] = it;
+    if (old) items.push(old);
+    var after = power(computeStats(save));
+    return { ok: true, old: old, item: it, delta: after - before };
+  }
+  function toggleBagLock(save, idx) {
+    var it = bagItems(save)[idx];
+    if (!it) return false;
+    it.lock = it.lock ? 0 : 1;
+    return !!it.lock;
+  }
+  function toggleEquipLock(save, slotKey) {
+    var it = save && save.equipped ? save.equipped[slotKey] : null;
+    if (!it) return false;
+    it.lock = it.lock ? 0 : 1;
+    return !!it.lock;
+  }
+  /* 分解背包第 idx 件（已锁定不可分解），返回金币或 null */
+  function salvageBag(save, idx) {
+    var items = bagItems(save), it = items[idx];
+    if (!it || it.lock) return null;
+    items.splice(idx, 1);
+    var g = salvageValue(it);
+    save.gold += g;
+    return g;
+  }
+  /* 一键分解：所有未锁定且不优于当前同部位装备的物品，返回 { count, gold } */
+  function salvageJunk(save) {
+    var items = bagItems(save), curP = power(computeStats(save));
+    var count = 0, gold = 0, kept = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it.lock && powerWithEquip(save, it.slot, it) <= curP) {
+        var g = salvageValue(it); save.gold += g; gold += g; count++;
+      } else kept.push(it);
+    }
+    if (count) save.bag.items = kept;
+    return { count: count, gold: gold };
+  }
+  function bagRecycleValue(save) {
+    var items = bagItems(save), v = 0;
+    for (var i = 0; i < items.length; i++) if (!items[i].lock) v += salvageValue(items[i]);
+    return v;
+  }
+
+  /* ================= M4.2：符文（被动） ================= */
+  function runeSlotCount(save) {
+    var lv = (save && save.level) || 1, n = 0;
+    for (var i = 0; i < D.RUNE_SLOTS_UNLOCK.length; i++) if (lv >= D.RUNE_SLOTS_UNLOCK[i]) n++;
+    return n;
+  }
+  function runeUnlocked(save, runeOrKey) {
+    var r = typeof runeOrKey === 'string' ? D.RUNE_BY_KEY[runeOrKey] : runeOrKey;
+    return !!(r && r.check(save || {}));
+  }
+  function unlockedRunes(save) { return D.RUNES.filter(function (r) { return r.check(save || {}); }); }
+  function equippedRunes(save) {
+    var out = [], arr = (save && Array.isArray(save.runes)) ? save.runes : [];
+    for (var i = 0; i < arr.length; i++) { var r = D.RUNE_BY_KEY[arr[i]]; if (r) out.push({ slot: i, rune: r }); }
+    return out;
+  }
+  /* 清理非法/未解锁/重复符文，并把有空的已解锁槽自动填上（按 D.RUNES 顺序取未装备的已解锁符文） */
+  function autoFillRunes(save) {
+    if (!save) return false;
+    var changed = false, i, j;
+    if (!Array.isArray(save.runes)) { save.runes = []; changed = true; }
+    while (save.runes.length < D.RUNE_SLOTS_UNLOCK.length) { save.runes.push(''); changed = true; }
+    if (save.runes.length > D.RUNE_SLOTS_UNLOCK.length) { save.runes.length = D.RUNE_SLOTS_UNLOCK.length; changed = true; }
+    var slots = runeSlotCount(save);
+    for (i = save.runes.length - 1; i >= 0; i--) {
+      var k = save.runes[i];
+      if (i >= slots) { if (k) { save.runes[i] = ''; changed = true; } continue; }
+      if (!k) continue;
+      var r = D.RUNE_BY_KEY[k];
+      if (!r || !r.check(save) || save.runes.indexOf(k) !== i) { save.runes[i] = ''; changed = true; }
+    }
+    var avail = unlockedRunes(save);
+    for (i = 0; i < slots; i++) {
+      if (save.runes[i]) continue;
+      for (j = 0; j < avail.length; j++) {
+        if (save.runes.indexOf(avail[j].key) < 0) { save.runes[i] = avail[j].key; changed = true; break; }
+      }
+    }
+    return changed;
+  }
+  /* 把已解锁符文装到第 idx 槽；若已在别槽则互换 */
+  function equipRune(save, idx, key) {
+    if (!save || !D.RUNE_BY_KEY[key]) return false;
+    if (!Array.isArray(save.runes)) autoFillRunes(save);
+    var slots = runeSlotCount(save);
+    if (idx < 0 || idx >= slots || !runeUnlocked(save, key)) return false;
+    var cur = save.runes[idx] || '';
+    if (cur === key) return false;
+    var other = save.runes.indexOf(key);
+    if (other >= 0 && other < slots) save.runes[other] = cur;
+    save.runes[idx] = key;
+    return true;
+  }
+
+  /* ================= M4.2：背包扩容 / 塔里程碑 ================= */
+  function bagCapacity(save) {
+    var cap = save && save.bag ? clamp(Math.floor(Number(save.bag.cap) || 0), 0, D.BAG_MAX_CAP) : 0;
+    return D.BAG_SIZE + cap * D.BAG_CAP_STEP;
+  }
+  function bagUpgradeInfo(save) {
+    var cap = (save && save.bag ? clamp(Math.floor(Number(save.bag.cap) || 0), 0, D.BAG_MAX_CAP) : 0);
+    if (cap >= D.BAG_MAX_CAP) return { ok: false, reason: 'max', cap: cap };
+    var up = D.BAG_UPGRADES[cap];
+    if ((save.cleared || 0) < up.cleared) return { ok: false, reason: 'cleared', needCleared: up.cleared, up: up, cap: cap };
+    if ((save.gold || 0) < up.gold) return { ok: false, reason: 'gold', gold: up.gold, ore: up.ore, up: up, cap: cap };
+    if (up.ore && (((save.mine && save.mine.ore) || 0) < up.ore)) return { ok: false, reason: 'ore', gold: up.gold, ore: up.ore, up: up, cap: cap };
+    return { ok: true, cap: cap, nextCap: cap + 1, nextCapacity: D.BAG_SIZE + (cap + 1) * D.BAG_CAP_STEP, gold: up.gold, ore: up.ore, up: up };
+  }
+  function upgradeBag(save) {
+    var info = bagUpgradeInfo(save);
+    if (!info.ok) return info;
+    save.gold -= info.gold;
+    if (info.ore) save.mine.ore -= info.ore;
+    save.bag.cap = info.nextCap;
+    return info;
+  }
+  /* 无尽塔每 10 层首通奖励；非里程碑层返回 null */
+  function towerMilestoneReward(cleared) {
+    cleared = Math.floor(Number(cleared) || 0);
+    if (cleared <= D.TOTAL_STORY_STAGES) return null;
+    var layer = cleared - D.TOTAL_STORY_STAGES;
+    if (layer % D.TOWER_MILESTONE !== 0) return null;
+    return {
+      layer: layer,
+      gold: Math.round(stageClearGold(cleared) * 12),
+      ore: 20 + Math.floor(layer / 5),
+      books: layer % 20 === 0 ? 2 : 1
+    };
+  }
+
+  /* ================= 存档 ================= */
+  function newSave(now) {
+    now = now || Date.now();
+    return {
+      v: 4, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
+      oil: D.OIL_START, oilTs: now,
+      level: 1, exp: 0, cls: 'novice',
+      equipped: { weapon: null, helmet: null, armor: null, boots: null, necklace: null, ring: null },
+      slotEnh: { weapon: 0, helmet: 0, armor: 0, boots: 0, necklace: 0, ring: 0 },
+      skills: ['smash', '', ''],
+      runes: ['', '', ''],
+      bag: { autoSalvage: D.AUTO_SALVAGE_DEFAULT, cap: 0, items: [] },
+      companions: { unlocked: [], team: [] },
+      selected: 'weapon', cleared: 0, bestStage: 1,
+      books: 0, skillLv: 1,
+      dungeons: { gold: { n: 3, ts: now }, gear: { n: 3, ts: now }, skill: { n: 3, ts: now } },
+      mine: { picks: D.MINE.picksMax, ts: now, ore: 0, depth: 1, digProgress: 0, tech: { atk: 0, hp: 0, def: 0, gold: 0 } },
+      manor: { plots: [{ crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }] },
+      ach: {}, life: { harvest: 0, digs: 0, dungeon: 0 },
+      flags: { myth: false, set6: false, enh20: false, setFire6: false, setThorn6: false },
+      sound: true, music: true, guideStep: 0, lastTime: now
+    };
+  }
+
+  function sanitizeItem(raw, slotKey) {
+    if (!raw || typeof raw !== 'object') return null;
+    var affs = [];
+    if (Array.isArray(raw.affixes)) {
+      for (var i = 0; i < raw.affixes.length && affs.length < 3; i++) {
+        var a = raw.affixes[i];
+        if (a && D.AFFIX_BY_KEY[a.k]) affs.push({ k: a.k, v: Math.max(0, Number(a.v) || 0) });
+      }
+    }
+    return {
+      slot: slotKey,
+      rar: clamp(Math.floor(Number(raw.rar) || 0), 0, D.RARITIES.length - 1),
+      ilvl: clamp(Math.floor(Number(raw.ilvl) || 1), 1, 999),
+      set: clamp(Math.floor(Number(raw.set) || 0), 0, D.SETS.length),
+      affixes: affs,
+      lock: raw.lock ? 1 : 0
+    };
+  }
+  function sanitizeBagItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var slotKey = raw.slot;
+    if (!D.SLOT_BY_KEY[slotKey]) return null;
+    return sanitizeItem(raw, slotKey);
+  }
+
+  /* 接受 v1（MVP 4 部位）或 v2 存档，补全缺省字段；v1 自动迁移 */
+  function sanitizeSave(raw, now) {
+    now = now || Date.now();
+    var s = newSave(now);
+    if (!raw || typeof raw !== 'object') return s;
+    s.stage = clamp(Math.floor(Number(raw.stage) || 1), 1, 99999);
+    s.kills = clamp(Math.floor(Number(raw.kills) || 0), 0, D.ENEMIES_PER_STAGE);
+    s.gold = Math.max(0, Math.floor(Number(raw.gold) || 0));
+    s.lampLv = clamp(Math.floor(Number(raw.lampLv) || 1), 1, 999);
+    s.totalLamps = Math.max(0, Math.floor(Number(raw.totalLamps) || 0));
+    s.pity = clamp(Math.floor(Number(raw.pity) || 0), 0, D.PITY_MAX - 1);
+    s.oil = clamp(Number(raw.oil), 0, D.OIL_CAP_MAX);
+    if (raw.oil === undefined || isNaN(s.oil)) s.oil = D.OIL_START;
+    s.oilTs = Number(raw.oilTs) || now;
+    s.level = clamp(Math.floor(Number(raw.level) || 1), 1, D.LEVEL_CAP);
+    s.exp = Math.max(0, Math.floor(Number(raw.exp) || 0));
+    s.cls = D.CLASSES[raw.cls] ? raw.cls : 'novice';
+    s.selected = D.SLOT_BY_KEY[raw.selected] ? raw.selected : 'weapon';
+    s.cleared = clamp(Math.floor(Number(raw.cleared) || 0), 0, 99999);
+    s.bestStage = Math.max(s.stage, Math.floor(Number(raw.bestStage) || 1));
+    s.sound = raw.sound !== false;
+    s.guideStep = clamp(Math.floor(Number(raw.guideStep) || 0), 0, 9);
+    s.lastTime = Number(raw.lastTime) || now;
+
+    if (raw.equipped && typeof raw.equipped === 'object') {
+      for (var i = 0; i < D.SLOTS.length; i++) {
+        var key = D.SLOTS[i].key;
+        var rawIt = raw.equipped[key];
+        s.equipped[key] = sanitizeItem(rawIt, key);
+        /* 强化等级归部位：优先读 slotEnh；旧档（v1/v2）从已装备物品的 enh 迁移 */
+        var enhRaw;
+        if (raw.slotEnh && typeof raw.slotEnh === 'object' && raw.slotEnh[key] !== undefined) enhRaw = raw.slotEnh[key];
+        else enhRaw = rawIt && typeof rawIt === 'object' ? rawIt.enh : 0;
+        s.slotEnh[key] = clamp(Math.floor(Number(enhRaw) || 0), 0, 999);
+      }
+    } else if (raw.slotEnh && typeof raw.slotEnh === 'object') {
+      for (var ei = 0; ei < D.SLOTS.length; ei++) {
+        var ekey = D.SLOTS[ei].key;
+        s.slotEnh[ekey] = clamp(Math.floor(Number(raw.slotEnh[ekey]) || 0), 0, 999);
+      }
+    }
+    /* 老存档（v1）没有这些字段，给出合理初始值 */
+    if (raw.v === 1 || raw.level === undefined) {
+      s.oil = Math.max(s.oil, D.OIL_START);
+      s.guideStep = s.totalLamps > 0 ? 3 : 0;
+      s.cleared = Math.max(0, s.bestStage - 1);
+      s.pity = 0;
+    }
+    if (raw.companions && typeof raw.companions === 'object') {
+      var unlocked = [];
+      if (Array.isArray(raw.companions.unlocked)) {
+        for (var k = 0; k < raw.companions.unlocked.length; k++) {
+          var ck = raw.companions.unlocked[k];
+          if (D.COMPANION_BY_KEY[ck] && unlocked.indexOf(ck) < 0) unlocked.push(ck);
+        }
+      }
+      s.companions.unlocked = unlocked;
+      var team = [];
+      if (Array.isArray(raw.companions.team)) {
+        for (var t = 0; t < raw.companions.team.length && team.length < D.TEAM_SIZE; t++) {
+          var tk = raw.companions.team[t];
+          if (unlocked.indexOf(tk) >= 0 && team.indexOf(tk) < 0) team.push(tk);
+        }
+      }
+      s.companions.team = team;
+      unlockCheck(s);
+      while (s.companions.team.length > teamSize(s)) s.companions.team.pop();
+    }
+    /* ===== M3 字段（旧档缺省给初始值） ===== */
+    s.books = Math.max(0, Math.floor(Number(raw.books) || 0));
+    s.skillLv = clamp(Math.floor(Number(raw.skillLv) || 1), 1, D.SKILL_LV_MAX);
+    if (raw.dungeons && typeof raw.dungeons === 'object') {
+      D.DUNGEONS.forEach(function (d) {
+        var r = raw.dungeons[d.key];
+        if (!r || typeof r !== 'object') return;
+        s.dungeons[d.key].n = clamp(Math.floor(Number(r.n) || 0), 0, d.max);
+        s.dungeons[d.key].ts = Number(r.ts) || now;
+      });
+    }
+    if (raw.mine && typeof raw.mine === 'object') {
+      var rm = raw.mine;
+      if (rm.picks !== undefined) s.mine.picks = clamp(Math.floor(Number(rm.picks) || 0), 0, D.MINE.picksMax);
+      s.mine.ts = Number(rm.ts) || now;
+      s.mine.ore = Math.max(0, Math.floor(Number(rm.ore) || 0));
+      s.mine.depth = clamp(Math.floor(Number(rm.depth) || 1), 1, 99999);
+      s.mine.digProgress = clamp(Math.floor(Number(rm.digProgress) || 0), 0, D.MINE.digsPerLayer - 1);
+      if (rm.tech && typeof rm.tech === 'object') {
+        D.MINE_TECH.forEach(function (t) { s.mine.tech[t.key] = clamp(Math.floor(Number(rm.tech[t.key]) || 0), 0, D.TECH_MAX); });
+      }
+    }
+    if (raw.manor && Array.isArray(raw.manor.plots)) {
+      for (var pi = 0; pi < D.MANOR_PLOTS; pi++) {
+        var rp = raw.manor.plots[pi];
+        if (rp && rp.crop && D.CROP_BY_KEY[rp.crop]) s.manor.plots[pi] = { crop: rp.crop, at: Math.max(0, Number(rp.at) || 0) };
+      }
+    }
+    if (raw.ach && typeof raw.ach === 'object') {
+      D.ACHIEVEMENTS.forEach(function (a) { if (raw.ach[a.id]) s.ach[a.id] = true; });
+    }
+    if (raw.life && typeof raw.life === 'object') {
+      s.life.harvest = Math.max(0, Math.floor(Number(raw.life.harvest) || 0));
+      s.life.digs = Math.max(0, Math.floor(Number(raw.life.digs) || 0));
+      s.life.dungeon = Math.max(0, Math.floor(Number(raw.life.dungeon) || 0));
+    }
+    if (raw.flags && typeof raw.flags === 'object') {
+      s.flags.myth = !!raw.flags.myth; s.flags.set6 = !!raw.flags.set6; s.flags.enh20 = !!raw.flags.enh20;
+      s.flags.setFire6 = !!raw.flags.setFire6; s.flags.setThorn6 = !!raw.flags.setThorn6;
+    }
+    /* ===== M4：技能槽 / 背包（旧档缺省自动补齐） ===== */
+    if (Array.isArray(raw.skills)) {
+      for (var si = 0; si < D.SKILL_SLOT_MAX; si++) s.skills[si] = typeof raw.skills[si] === 'string' ? raw.skills[si] : '';
+    }
+    autoFillSkills(s);
+    if (raw.bag && typeof raw.bag === 'object') {
+      if (raw.bag.autoSalvage !== undefined) {
+        var av = Number(raw.bag.autoSalvage);
+        if (!isNaN(av)) s.bag.autoSalvage = clamp(Math.floor(av), D.AUTO_SALVAGE_MIN, D.AUTO_SALVAGE_MAX);
+      }
+      if (raw.bag.cap !== undefined) s.bag.cap = clamp(Math.floor(Number(raw.bag.cap) || 0), 0, D.BAG_MAX_CAP);
+      if (Array.isArray(raw.bag.items)) {
+        var maxItems = D.BAG_SIZE + D.BAG_CAP_STEP * D.BAG_MAX_CAP;
+        for (var bi = 0; bi < raw.bag.items.length && s.bag.items.length < maxItems; bi++) {
+          var bit = sanitizeBagItem(raw.bag.items[bi]);
+          if (bit) s.bag.items.push(bit);
+        }
+      }
+      while (s.bag.items.length > bagCapacity(s)) s.bag.items.pop();
+    }
+    /* ===== M4.2：符文（旧档缺省；解锁后自动补满空槽） ===== */
+    if (Array.isArray(raw.runes)) {
+      for (var rni = 0; rni < D.RUNE_SLOTS_UNLOCK.length; rni++) s.runes[rni] = typeof raw.runes[rni] === 'string' ? raw.runes[rni] : '';
+    }
+    autoFillRunes(s);
+    if (raw.music === false) s.music = false; else s.music = true;
+    /* 老档（v<4）跳过新增的第 4 步引导（背包提示） */
+    if ((raw.v || 0) < 4 && s.guideStep === 3) s.guideStep = 4;
+    /* 同伴自定义解锁条件依赖 mine/life 等字段，等全部字段清洗后再校验一次（并按当前可上阵位裁剪） */
+    if (s.companions) {
+      unlockCheck(s);
+      while (s.companions.team.length > teamSize(s)) s.companions.team.pop();
+    }
+    return s;
+  }
+
+  /* 导出 / 导入存档码：GUGU4.<base64(json)>.<校验>；导入同时兼容旧的 GUGU2. / GUGU3. */
+  function b64encode(str) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(str, 'utf8').toString('base64');
+    return btoa(unescape(encodeURIComponent(str)));
+  }
+  function b64decode(str) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(str, 'base64').toString('utf8');
+    return decodeURIComponent(escape(atob(str)));
+  }
+  function checksum(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul ? Math.imul(h, 16777619) >>> 0 : (h * 16777619) >>> 0; }
+    return h.toString(16);
+  }
+  function encodeSave(save) {
+    var b = b64encode(JSON.stringify(save)).replace(/=+$/, '');
+    return 'GUGU4.' + b + '.' + checksum(b);
+  }
+  function decodeSave(code) {
+    try {
+      var m = /^GUGU(?:2|3|4)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(String(code || '').trim());
+      if (!m || checksum(m[1]) !== m[2]) return null;
+      return sanitizeSave(JSON.parse(b64decode(m[1])));
+    } catch (e) { return null; }
+  }
+
+  /* ================= M3：副本 / 矿山 / 庄园 / 成就 ================= */
+  function recoverDungeons(save, now) {
+    now = now || Date.now();
+    if (!save || !save.dungeons) return;
+    D.DUNGEONS.forEach(function (d) {
+      var r = save.dungeons[d.key]; if (!r) return;
+      if (r.n >= d.max) { r.ts = now; return; }
+      var period = d.recoverSec * 1000;
+      var add = Math.floor((now - (r.ts || now)) / period);
+      if (add > 0) {
+        r.n = Math.min(d.max, r.n + add);
+        r.ts = r.n >= d.max ? now : ((r.ts || now) + add * period);
+      }
+    });
+  }
+  function dungeonNextIn(save, key, now) {
+    now = now || Date.now();
+    var r = save.dungeons[key], d = D.DUNGEON_BY_KEY[key];
+    if (!r || r.n >= d.max) return 0;
+    return Math.max(0, Math.ceil(((r.ts || now) + d.recoverSec * 1000 - now) / 1000));
+  }
+  function dungeonReqPower(stage, key) {
+    var d = D.DUNGEON_BY_KEY[key] || D.DUNGEONS[0];
+    return Math.max(120, Math.round(d.reqMul * 4.3 * Math.pow(Math.max(1, stage), 1.7)));
+  }
+
+  function recoverPicks(save, now) {
+    now = now || Date.now();
+    var m = save && save.mine; if (!m) return false;
+    if (m.picks >= D.MINE.picksMax) { m.ts = now; return false; }
+    var period = D.MINE.pickRecoverSec * 1000;
+    var add = Math.floor((now - (m.ts || now)) / period);
+    if (add > 0) {
+      m.picks = Math.min(D.MINE.picksMax, m.picks + add);
+      m.ts = m.picks >= D.MINE.picksMax ? now : ((m.ts || now) + add * period);
+      return true;
+    }
+    m.ts = m.ts || now;
+    return false;
+  }
+  function pickNextIn(save, now) {
+    now = now || Date.now();
+    var m = save.mine;
+    if (m.picks >= D.MINE.picksMax) return 0;
+    return Math.max(0, Math.ceil(((m.ts || now) + D.MINE.pickRecoverSec * 1000 - now) / 1000));
+  }
+  function digMine(save, times, rng, now) {
+    rng = rng || Math.random; now = now || Date.now();
+    var m = save.mine, n = Math.min(Math.floor(times || 0), Math.floor(m.picks));
+    var oreMul = computeStats(save).oreMul || 1; /* 同伴矿灵：矿石获取 +20% */
+    var res = { digs: 0, ore: 0, crits: 0, depthFrom: m.depth, depthTo: m.depth };
+    for (var i = 0; i < n; i++) {
+      m.picks -= 1;
+      var base = 2 + m.depth * 1.6;
+      var crit = rng() < D.MINE.critChance;
+      var ore = Math.max(1, Math.round(base * (0.8 + rng() * 0.4) * (crit ? D.MINE.critMul : 1) * oreMul));
+      m.ore += ore; res.ore += ore; res.digs++; if (crit) res.crits++;
+      if (save.life) save.life.digs++;
+      m.digProgress = (m.digProgress || 0) + 1;
+      if (m.digProgress >= D.MINE.digsPerLayer) { m.digProgress = 0; m.depth = Math.min(99999, m.depth + 1); }
+    }
+    if (res.digs > 0) m.ts = now;
+    res.depthTo = m.depth;
+    return res;
+  }
+  function techCost(key, lv) {
+    var t = D.MINE_TECH_BY_KEY[key]; if (!t) return Infinity;
+    return Math.round(t.costBase * Math.pow(t.costGrow, Math.max(0, lv || 0)));
+  }
+  function buyTech(save, key) {
+    var t = D.MINE_TECH_BY_KEY[key]; if (!t) return { ok: false, reason: 'key' };
+    var m = save.mine, lv = m.tech[key] || 0;
+    if (lv >= D.TECH_MAX) return { ok: false, reason: 'max' };
+    var cost = techCost(key, lv);
+    if (m.ore < cost) return { ok: false, reason: 'ore', cost: cost };
+    m.ore -= cost; m.tech[key] = lv + 1;
+    return { ok: true, cost: cost, lv: lv + 1 };
+  }
+
+  function plotUnlocked(save, idx) { return (save.cleared || 0) >= (D.MANOR_PLOT_UNLOCK[idx] || 0); }
+  function cropEndAt(plot) { return plot && plot.crop ? plot.at + D.CROP_BY_KEY[plot.crop].mins * 60000 : 0; }
+  function plotState(save, idx, now) {
+    now = now || Date.now();
+    if (!plotUnlocked(save, idx)) return 'locked';
+    var p = save.manor.plots[idx];
+    if (!p || !p.crop) return 'empty';
+    return now >= cropEndAt(p) ? 'ripe' : 'growing';
+  }
+  function plantCrop(save, idx, cropKey, now) {
+    now = now || Date.now();
+    if (!plotUnlocked(save, idx) || !D.CROP_BY_KEY[cropKey]) return false;
+    var p = save.manor.plots[idx];
+    if (!p || p.crop) return false;
+    p.crop = cropKey; p.at = now; return true;
+  }
+  function harvestCrop(save, idx, now) {
+    now = now || Date.now();
+    if (plotState(save, idx, now) !== 'ripe') return null;
+    var p = save.manor.plots[idx], crop = D.CROP_BY_KEY[p.crop], stage = save.stage || 1;
+    var stM = computeStats(save);
+    var hm = stM.harvestMul || 1; /* 同伴园丁菇：收获产出 +25% */
+    var out = { crop: crop.key, name: crop.name };
+    if (crop.key === 'gold') out.gold = Math.max(1, Math.round(stageClearGold(stage) * 4 * hm));
+    else if (crop.key === 'ore') out.ore = Math.max(1, Math.round((10 + stage * 1.2) * (stM.oreMul || 1) * hm));
+    else out.books = Math.max(1, Math.round((stage >= 50 ? 2 : 1) * hm));
+    p.crop = null; p.at = 0;
+    if (save.life) save.life.harvest++;
+    return out;
+  }
+  function skillUpCost(skillLv) {
+    var lv = clamp(Math.floor(skillLv || 1), 1, D.SKILL_LV_MAX);
+    return Math.round(2 * Math.pow(1.45, lv - 1));
+  }
+  function upgradeSkill(save) {
+    var lv = save.skillLv || 1;
+    if (lv >= D.SKILL_LV_MAX) return { ok: false, reason: 'max' };
+    var cost = skillUpCost(lv);
+    if ((save.books || 0) < cost) return { ok: false, reason: 'books', cost: cost };
+    save.books -= cost; save.skillLv = lv + 1;
+    return { ok: true, cost: cost, lv: save.skillLv };
+  }
+  function achStatus(save, a) {
+    if (save.ach && save.ach[a.id]) return 'done';
+    return a.check(save) ? 'claim' : 'locked';
+  }
+  function claimAch(save, id) {
+    var a = null;
+    for (var i = 0; i < D.ACHIEVEMENTS.length; i++) if (D.ACHIEVEMENTS[i].id === id) { a = D.ACHIEVEMENTS[i]; break; }
+    if (!a || achStatus(save, a) !== 'claim') return null;
+    if (!save.ach) save.ach = {};
+    save.ach[id] = true;
+    return a.reward;
+  }
+  function applyReward(save, r) {
+    if (!r) return;
+    if (r.gold) save.gold += r.gold;
+    if (r.books) save.books = (save.books || 0) + r.books;
+    if (r.ore) { if (!save.mine) save.mine = { ore: 0, tech: {} }; save.mine.ore = (save.mine.ore || 0) + r.ore; }
+  }
+
+  root.GG.L = {
+    clamp: clamp, round1: round1, round2: round2, round3: round3,
+    rarityWeights: rarityWeights, rollRarity: rollRarity, rarityChanceAtLeast: rarityChanceAtLeast,
+    affixValue: affixValue, rollDrop: rollDrop, rollItem: rollItem,
+    itemStats: itemStats, statText: statText, statShort: statShort, affixText: affixText,
+    computeStats: computeStats, power: power,
+    enhanceCost: enhanceCost, lampUpgradeCost: lampUpgradeCost, oilCap: oilCap, salvageValue: salvageValue,
+    isBossStage: isBossStage, isChapterBossStage: isChapterBossStage, chapterOf: chapterOf, stageLabel: stageLabel,
+    killGold: killGold, stageClearGold: stageClearGold, expKill: expKill, expNeed: expNeed, addExp: addExp,
+    offlineRate: offlineRate, offlineGold: offlineGold, enemyFor: enemyFor,
+    classOf: classOf, evolveInfo: evolveInfo, evolve: evolve, unlockCheck: unlockCheck, toggleTeam: toggleTeam,
+    newSave: newSave, sanitizeSave: sanitizeSave, sanitizeItem: sanitizeItem, sanitizeBagItem: sanitizeBagItem,
+    encodeSave: encodeSave, decodeSave: decodeSave,
+    recoverDungeons: recoverDungeons, dungeonNextIn: dungeonNextIn, dungeonReqPower: dungeonReqPower,
+    recoverPicks: recoverPicks, pickNextIn: pickNextIn, digMine: digMine, techCost: techCost, buyTech: buyTech,
+    plotUnlocked: plotUnlocked, cropEndAt: cropEndAt, plotState: plotState, plantCrop: plantCrop, harvestCrop: harvestCrop,
+    skillUpCost: skillUpCost, upgradeSkill: upgradeSkill, achStatus: achStatus, claimAch: claimAch, applyReward: applyReward,
+    classSkillPool: classSkillPool, skillSlotCount: skillSlotCount, equippedSkills: equippedSkills, autoFillSkills: autoFillSkills, equipSkill: equipSkill,
+    runeSlotCount: runeSlotCount, runeUnlocked: runeUnlocked, unlockedRunes: unlockedRunes, equippedRunes: equippedRunes, autoFillRunes: autoFillRunes, equipRune: equipRune,
+    rollSetId: rollSetId, teamSize: teamSize, bagCapacity: bagCapacity, bagUpgradeInfo: bagUpgradeInfo, upgradeBag: upgradeBag, towerMilestoneReward: towerMilestoneReward,
+    bagItems: bagItems, autoSalvageLine: autoSalvageLine, setAutoSalvage: setAutoSalvage, dropAutoSalvaged: dropAutoSalvaged,
+    powerWithEquip: powerWithEquip, previewBagItem: previewBagItem, bagTryAdd: bagTryAdd, resolveDrop: resolveDrop,
+    equipFromBag: equipFromBag, toggleBagLock: toggleBagLock, toggleEquipLock: toggleEquipLock,
+    salvageBag: salvageBag, salvageJunk: salvageJunk, bagRecycleValue: bagRecycleValue
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

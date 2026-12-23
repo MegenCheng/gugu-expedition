@@ -1,0 +1,24 @@
+# 本地工具与缓存
+.workbuddy/
+node_modules/
+**/profile*/
+**/profile-*/
+**/chrome-icon/
+
+# 构建产物 / 签名密钥（不入库）
+full/release/
+*.apk
+*.keystore
+*.jks
+full/android/build/
+
+# 测试截图与临时日志
+full/tools/*.png
+full/tools/*.log
+mvp/tools/*.png
+mvp/tools/*.log
+*.miora
+
+# 系统文件
+Thumbs.db
+.DS_Store
