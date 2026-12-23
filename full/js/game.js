@@ -24,7 +24,7 @@
     enemies: [], shots: [], parts: [], nums: [], fx: [],
     spawnIdx: 0, spawnTimer: 0.6, phase: 'fight', phaseT: 0,
     shake: 0, banner: null, time: 0, heroDeaths: 0,
-    hero: { x: 64, hp: 100, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, lunge: 0, spin: 0, hurt: 0, dead: 0 }
+    hero: { x: 64, hp: 100, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, castPose: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, lunge: 0, spin: 0, hurt: 0, dead: 0 }
   };
   function heroX() { return Math.max(50, 64 * V.scale); }
   /* 当前生效的自身增益（攻/速/吸血/减伤） */
@@ -43,7 +43,7 @@
   function resetAll() {
     var h = B.hero, sv = save();
     h.hp = stats().hp; h.dead = 0; h.spin = 0; h.lunge = 0; h.hurt = 0; h.atkTimer = 0.3;
-    h.skillTimers = [0.7, 1.3, 1.9]; h.castLock = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
+    h.skillTimers = [0.7, 1.3, 1.9]; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
     B.enemies = []; B.shots = []; B.parts = []; B.nums = []; B.fx = [];
     B.spawnIdx = sv.kills; B.spawnTimer = 0.6; B.phase = 'fight'; B.phaseT = 0;
     B.banner = null; B.shake = 0; B.heroDeaths = 0;
@@ -55,7 +55,7 @@
     /* 复活不清场：仍存活的敌人回满血并被推回远处，已击杀数保留，避免进度错乱 */
     B.phase = 'fight';
     var h = B.hero;
-    h.hp = stats().hp; h.dead = 0; h.atkTimer = 0.3; h.hurt = 0.4; h.castLock = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
+    h.hp = stats().hp; h.dead = 0; h.atkTimer = 0.3; h.hurt = 0.4; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
     if (!Array.isArray(h.skillTimers)) h.skillTimers = [0.7, 1.3, 1.9];
     for (var si = 0; si < D.SKILL_SLOT_MAX; si++) h.skillTimers[si] = Math.max(h.skillTimers[si] || 0, 1.2 + 0.3 * si);
     B.shots = [];
@@ -121,8 +121,13 @@
     var numColor = crit ? '#ffcf3f' : (kind === 'burn' ? '#ff9f43' : (kind === 'skill' ? '#fff0b8' : '#ffffff'));
     addNum(e.x + rand(-5, 5), enemyCenterY(e) - 26 * enemySize(e), fmt(final), numColor,
       crit ? 18 : (kind === 'skill' ? 14 : kind === 'burn' ? 11 : 13), crit);
-    if (crit) { A.sfx('crit'); B.shake = Math.max(B.shake, 4); }
-    else if (kind !== 'thorns' && kind !== 'burn') A.sfx('hit');
+    if (crit) {
+      A.sfx('crit'); B.shake = Math.max(B.shake, 4);
+      if (B.fx.length < 44 && (kind === 'skill' || e.isBoss)) B.fx.push({ kind: 'crit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.34, color: '#ffd166' });
+    } else if (kind !== 'thorns' && kind !== 'burn') {
+      A.sfx('hit');
+      if (kind === 'skill' && B.fx.length < 44) B.fx.push({ kind: 'hit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.24, color: '#fff0c8' });
+    }
     if (e.kind === 5 && kind !== 'burn') e.surge = 0.8; /* 幽灵菇：受击后短暂冲刺 */
     if (e.isBoss && !e.enraged && e.hp <= e.maxHp * 0.5 && e.hp > 0) {
       e.enraged = true; e.enrageT = 0.5; e.atk = Math.round(e.baseAtk * 1.25);
@@ -185,7 +190,10 @@
     if (h.shield > 0) {
       absorbed = Math.min(h.shield, dmg);
       h.shield -= absorbed; dmg -= absorbed;
-      if (h.shield <= 0) { h.shield = 0; h.shieldT = 0; }
+      if (h.shield <= 0) {
+        h.shield = 0; h.shieldT = 0;
+        if (B.fx.length < 44) B.fx.push({ kind: 'shieldbreak', x: h.x, y: V.groundY - 34 * V.scale, t: 0, dur: 0.4, color: '#8fd3ff' });
+      }
     }
     h.hurt = 0.22;
     if (absorbed > 0) {
@@ -213,7 +221,7 @@
   function heroDie() {
     B.phase = 'dead';
     B.hero.dead = 1.6;
-    B.hero.shield = 0; B.hero.shieldMax = 0; B.hero.shieldT = 0; B.hero.buff = null;
+    B.hero.shield = 0; B.hero.shieldMax = 0; B.hero.shieldT = 0; B.hero.buff = null; B.hero.castPose = 0;
     A.sfx('die');
     puff(B.hero.x, V.groundY - 22 * V.scale, '#ffffff', 13);
     B.heroDeaths++;
@@ -247,6 +255,7 @@
       if (!targets.length) return false;
     }
 
+    h.castPose = 0.34;
     addNum(h.x, V.groundY - 96 * V.scale, sk.name, '#ffe9a8', 12, false);
 
     /* 表现 */
@@ -288,6 +297,7 @@
         var be = targets[bi];
         if (be.dead) continue;
         be.burn = { ratio: sk.burn.ratio, t: sk.burn.dur, tick: 0.5 };
+        if (B.fx.length < 36) B.fx.push({ kind: 'burn', x: be.x, y: enemyCenterY(be), t: 0, dur: 0.9, color: '#ff9a3d' });
         burned = true;
       }
       if (burned) A.sfx('burn');
@@ -310,6 +320,7 @@
       h.shieldT = sk.shieldDur || 8;
       addNum(h.x, V.groundY - 74 * V.scale, '护盾 ' + fmt(h.shield), '#8fd3ff', 13, false);
       puff(h.x, V.groundY - 34 * V.scale, '#8fd3ff', 8);
+      if (B.fx.length < 36) B.fx.push({ kind: 'shield', x: h.x, y: V.groundY - 36 * V.scale, t: 0, dur: 0.5, color: sk.color || '#8fd3ff' });
     }
     /* 自身增益：同一时间只保留 1 个 */
     if (sk.buff) {
@@ -407,6 +418,7 @@
     B.time += dt;
     var h = B.hero, st, sv = save(), i;
     if (h.lunge > 0) h.lunge = Math.max(0, h.lunge - dt);
+    if (h.castPose > 0) h.castPose = Math.max(0, h.castPose - dt);
     if (h.spin > 0) h.spin = Math.max(0, h.spin - dt);
     if (h.hurt > 0) h.hurt = Math.max(0, h.hurt - dt);
     if (h.buff) { h.buff.t -= dt; if (h.buff.t <= 0) h.buff = null; }
@@ -687,16 +699,19 @@
     ctx.scale(s, s);
 
     var artNow = Art();
-    var heroArtImg = artNow ? artNow.get('hero_' + (sv.cls || 'novice')) : null;
+    var hCls = sv.cls || 'novice';
+    var heroArtImg = null;
+    if (artNow) {
+      var wantKey = (h.lunge > 0 || h.castPose > 0 || h.spin > 0) ? 'hero_' + hCls + '_attack' : 'hero_' + hCls;
+      heroArtImg = artNow.get(wantKey) || artNow.get('hero_' + hCls);
+    }
     if (heroArtImg) {
-      if (h.spin > 0) {
-        ctx.save();
-        ctx.rotate((1 - h.spin / 0.55) * Math.PI * 2 * 1.15);
-        ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
-        ctx.restore();
-      } else {
-        ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
-      }
+      var castK = h.castPose > 0 ? Math.sin(Math.min(1, h.castPose / 0.34) * Math.PI) : 0;
+      ctx.save();
+      if (castK > 0) { ctx.translate(0, -3 * castK); ctx.rotate(-0.05 * castK); }
+      if (h.spin > 0) ctx.rotate((1 - h.spin / 0.55) * Math.PI * 2 * 1.15);
+      ctx.drawImage(heroArtImg, -65, -93.5, 140, 100);
+      ctx.restore();
       if (h.hurt > 0 && Math.floor(t * 40) % 2 === 0) {
         ctx.save();
         ctx.globalAlpha = 0.42; ctx.globalCompositeOperation = 'lighter';
@@ -1045,17 +1060,71 @@
 
   function drawFx() {
     var s = V.scale, gy = V.groundY;
+    var artA = (GG.Art && GG.Art.enabled) ? GG.Art : null;
     for (var i = 0; i < B.fx.length; i++) {
       var f = B.fx[i], p = clamp(f.t / f.dur, 0, 1);
+      /* 正式 VFX 序列帧（染色 + 白芯），缺图或 ?art=0 回退下方矢量绘制 */
+      if (artA && artA.fxHas(f.kind)) {
+        var col = f.color || '#ffe066';
+        if (f.kind === 'spin') {
+          var R = (f.radius || 150) * s;
+          artA.fxDraw(ctx, 'spin', col, B.hero.x, gy - 30 * s, R * 1.08, R * 1.08, p, { rotate: p * Math.PI * 2.6, alpha: (1 - p) * 0.95 });
+        } else if (f.kind === 'ring') {
+          var Rr = f.r || 140 * s;
+          artA.fxDraw(ctx, 'ring', col, B.hero.x + 14 * s, gy - 22 * s, Rr * 2.05, Rr * 1.12, p, { alpha: (1 - p) * 0.92 });
+        } else if (f.kind === 'burst') {
+          var bz = (70 + 46 * p) * s;
+          artA.fxDraw(ctx, 'burst', col, f.x, f.y, bz, bz, p, { alpha: 1 - p * 0.65 });
+        } else if (f.kind === 'beam') {
+          var bdx = f.x2 - f.x1, bdy = f.y2 - f.y1, blen = Math.sqrt(bdx * bdx + bdy * bdy) || 1;
+          artA.fxDraw(ctx, 'beam', col, (f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2, Math.max(blen, 44 * s), Math.max(blen * 0.56, 44 * s), p, { rotate: Math.atan2(bdy, bdx), alpha: 1 - p * 0.78 });
+        } else if (f.kind === 'meteor') {
+          for (var m = 0; m < f.pts.length; m++) {
+            var pt = f.pts[m], delay = m * 0.06, q = clamp((f.t - delay) / (f.dur - delay), 0, 1);
+            if (q <= 0) continue;
+            if (q < 0.55) {
+              var fp = q / 0.55, mx0 = pt.x + 42 * s, my0 = pt.y - 150 * s;
+              artA.fxDraw(ctx, 'meteor', col, mx0 + (pt.x - mx0) * fp + 14 * s, my0 + (pt.y - my0) * fp - 8 * s, 96 * s, 96 * s, q * 0.98, { alpha: 0.95, fade: false });
+            } else {
+              artA.fxDraw(ctx, 'meteor', col, pt.x, pt.y, 136 * s, 136 * s, q, { alpha: 1 - (q - 0.55) * 0.35 });
+            }
+          }
+        } else if (f.kind === 'rain') {
+          for (var n = 0; n < f.pts.length; n++) {
+            var p2 = f.pts[n], dl = n * 0.05, q2 = clamp((f.t - dl) / (f.dur - dl), 0, 1);
+            if (q2 <= 0) continue;
+            artA.fxDraw(ctx, 'rain', col, p2.x, p2.y - 16 * s * (1 - q2), 86 * s, 86 * s, q2, { alpha: 1 - q2 * 0.3 });
+          }
+        } else if (f.kind === 'shield') {
+          var shz = (86 + 34 * Math.min(1, p * 2)) * s;
+          artA.fxDraw(ctx, 'shield', col, f.x, f.y, shz, shz, p, { alpha: (1 - p * 0.55) });
+        } else if (f.kind === 'shieldbreak') {
+          var sbz = (72 + 34 * p) * s;
+          artA.fxDraw(ctx, 'shieldbreak', col, f.x, f.y, sbz, sbz, p, { alpha: 1 - p * 0.55 });
+        } else if (f.kind === 'burn') {
+          var bsz = 42 * s;
+          artA.fxDraw(ctx, 'burn', col, f.x, f.y - 22 * s - 6 * s * p, bsz, bsz, p, { alpha: (1 - p) * 0.9, lighter: true });
+        } else if (f.kind === 'level') {
+          var lz = (96 + 70 * p) * s;
+          artA.fxDraw(ctx, 'level', col, f.x, f.y, lz, lz, p, { alpha: (1 - p) * 0.95 });
+        } else if (f.kind === 'crit') {
+          var cz = (58 + 26 * p) * s;
+          artA.fxDraw(ctx, 'crit', col, f.x, f.y, cz, cz, p, { alpha: 1 - p * 0.5 });
+        } else if (f.kind === 'hit') {
+          var hz = (50 + 22 * p) * s;
+          artA.fxDraw(ctx, 'hit', col, f.x, f.y, hz, hz, p, { alpha: 1 - p * 0.45 });
+        }
+        continue;
+      }
       ctx.save();
       if (f.kind === 'spin') {
-        var cx = B.hero.x, cy = gy - 30 * s, R = (f.radius || 150) * s * 0.52;
+        var cx = B.hero.x, cy = gy - 30 * s, R0 = (f.radius || 150) * s * 0.52;
         ctx.globalAlpha = (1 - p) * 0.9;
         ctx.strokeStyle = f.color; ctx.lineWidth = 6 * (1 - p * 0.5); ctx.lineCap = 'round';
         var rot = p * Math.PI * 3;
         for (var a = 0; a < 2; a++) {
-          ctx.beginPath(); ctx.arc(cx, cy, R, rot + a * Math.PI, rot + a * Math.PI + 1.7); ctx.stroke();
-          ctx.beginPath(); ctx.arc(cx, cy, R * 0.55, rot + a * Math.PI + 1.2, rot + a * Math.PI + 2.4); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, R0, rot + a * Math.PI, rot + a * Math.PI + 1.7); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, R0 * 0.55, rot + a * Math.PI + 1.2, rot + a * Math.PI + 2.4); ctx.stroke();
         }
       } else if (f.kind === 'ring') {
         var rr2 = 26 * s + (f.r - 26 * s) * (1 - Math.pow(1 - p, 2));
@@ -1117,6 +1186,9 @@
         ctx.fillStyle = '#ffffff';
         ctx.globalAlpha = (1 - p) * 0.8;
         ctx.beginPath(); ctx.arc(f.x, f.y, 16 * (1 - p), 0, TAU); ctx.fill();
+      } else if (f.kind === 'level' || f.kind === 'shield' || f.kind === 'shieldbreak') {
+        ctx.globalAlpha = (1 - p) * 0.8; ctx.strokeStyle = f.color; ctx.lineWidth = 4 * (1 - p * 0.5);
+        ctx.beginPath(); ctx.arc(f.x, f.y, 12 + 34 * p, 0, TAU); ctx.stroke();
       }
       ctx.restore();
     }
@@ -1204,6 +1276,13 @@
     B.hero.x = heroX();
   }
 
+  /* 供界面层触发序列帧特效（升级/转职星芒等） */
+  function spawnFx(kind, x, y, dur, color) {
+    if (!kind) return;
+    if (B.fx.length >= 48) return;
+    B.fx.push({ kind: kind, x: x === undefined || x === null ? B.hero.x : x, y: y === undefined || y === null ? V.groundY - 44 * V.scale : y, t: 0, dur: dur || 0.7, color: color || '#ffe08a' });
+  }
+
   function init() {
     canvas = document.getElementById('canvas');
     ctx = canvas.getContext('2d');
@@ -1214,7 +1293,7 @@
 
   GG.Battle = {
     init: init, resize: resize, resetAll: resetAll, reviveNow: reviveNow,
-    onStatsChanged: onStatsChanged, showBanner: showBanner, update: update, render: render,
+    onStatsChanged: onStatsChanged, showBanner: showBanner, spawnFx: spawnFx, update: update, render: render,
     state: B
   };
 })(typeof window !== 'undefined' ? window : globalThis);

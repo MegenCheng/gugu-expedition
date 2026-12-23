@@ -142,12 +142,12 @@ await ev(`(function(){ var s = GG.state.save; s.manor.plots[0].at = Date.now() -
 await sleep(900);
 ok(await ev(`document.querySelectorAll('.plot-card.ripe').length`) === 1, '到时间后弹窗自动变为可收获');
 await shot('m3-08-manor-ripe.png');
-const gainPair = await js(`(function(){ var g0 = GG.state.save.gold; document.querySelector('[data-harvest="0"]').click(); return { gain: GG.state.save.gold - g0, mul: GG.state.stats.goldMul }; })()`);
+const gainPair = await js(`(function(){ var s = GG.state.save; var g0 = s.gold; document.querySelector('[data-harvest="0"]').click(); return { gain: s.gold - g0, mul: GG.state.stats.goldMul, stage: s.stage }; })()`);
 await sleep(250);
 st = await snap();
 const goldGain = gainPair.gain;
-const expectGold = Math.round(L.stageClearGold(26) * 4 * gainPair.mul);
-ok(st.plots[0] === null && st.life.harvest === 1 && goldGain === expectGold, '收获金菇：金币 +' + goldGain + '（含金币加成 x' + gainPair.mul + '）', { goldGain, expectGold });
+const expectGold = Math.round(L.stageClearGold(gainPair.stage) * 4 * gainPair.mul);
+ok(st.plots[0] === null && st.life.harvest === 1 && goldGain === expectGold, '收获金菇：金币 +' + goldGain + '（关卡 ' + gainPair.stage + '，含金币加成 x' + gainPair.mul + '）', { goldGain, expectGold });
 // 一键收获（技能草成熟）
 await ev(`(function(){ var s = GG.state.save; s.manor.plots[1].at = Date.now() - 61*60*1000; })()`);
 await sleep(900);

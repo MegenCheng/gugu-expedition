@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { HERO_CFG, heroSvg, slimeSvg, batSvg, ghostSvg, beetleSvg, bossSvg, petSvg } from './art_lib.mjs';
 import { equipIcons, skillIcons, runeIcons } from './art_icons.mjs';
-import { sceneSvg, appIconSvg, logoSvg } from './art_scenes.mjs';
+import { sceneSvg, appIconSvg, logoSvg, splashSvg } from './art_scenes.mjs';
+import { frameIcons, emptySlotIcons, navIcons, bannerSvgs, panelSvg } from './art_ui.mjs';
+import { FX_DEFS, fxStripSvg } from './art_fx.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -27,7 +29,7 @@ async function toPng(svgStr, file, w, h, fit) {
   await sharp(Buffer.from(svgStr)).resize(w, h, { fit: fit || 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(file);
 }
 
-const manifest = { heroes: [], avatars: [], enemies: [], bosses: [], pets: [], equips: [], skills: [], runes: [], scenes: [], brand: {} };
+const manifest = { heroes: [], heroAttacks: [], avatars: [], enemies: [], bosses: [], pets: [], equips: [], frames: [], empties: [], skills: [], runes: [], scenes: [], fx: [], nav: [], banners: [], ui: {}, brand: {} };
 const t0 = Date.now();
 
 /* 1) 英雄 10 + 头像 */
@@ -36,6 +38,9 @@ for (const key of Object.keys(HERO_CFG)) {
   const file = path.join(OUT, 'hero', `hero_${key}.webp`);
   await toWebp(svgStr, file, 420, 300, 92);
   manifest.heroes.push(`hero_${key}`);
+  /* 挥击姿态（攻击/施法时切图 + 变换动画） */
+  await toWebp(heroSvg(key, 'attack'), path.join(OUT, 'hero', `hero_${key}_attack.webp`), 420, 300, 92);
+  manifest.heroAttacks.push(`hero_${key}_attack`);
   /* 头像：裁切头部区域（原 320×400 的 x:64..256, y:36..228） */
   const full = await sharp(Buffer.from(svgStr)).resize(560, 400).png().toBuffer();
   const crop = await sharp(full).extract({ left: 160, top: 18, width: 200, height: 200 }).resize(160, 160).png().toBuffer();
@@ -75,6 +80,14 @@ for (const it of runeIcons()) {
   await toWebp(it.svg, path.join(OUT, 'rune', `${it.key}.webp`), 128, 128, 90);
   manifest.runes.push(it.key);
 }
+for (const it of frameIcons()) {
+  await toWebp(it.svg, path.join(OUT, 'equip', `${it.key}.webp`), 128, 128, 92);
+  manifest.frames.push(it.key);
+}
+for (const it of emptySlotIcons()) {
+  await toWebp(it.svg, path.join(OUT, 'equip', `${it.key}.webp`), 128, 128, 92);
+  manifest.empties.push(it.key);
+}
 
 /* 6) 场景 6 */
 for (const k of ['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor']) {
@@ -92,7 +105,26 @@ for (const [name, size] of densities) {
   await sharp(Buffer.from(appSvg)).resize(size, size).png().toFile(out);
 }
 await toWebp(logoSvg(), path.join(OUT, 'brand/logo.webp'), 640, 240, 92);
-manifest.brand = { app_icon: 'brand/app_icon_512.png', logo: 'brand/logo.webp' };
+await toWebp(splashSvg(), path.join(OUT, 'brand/splash.webp'), 720, 1280, 84);
+manifest.brand = { app_icon: 'brand/app_icon_512.png', logo: 'brand/logo.webp', splash: 'brand/splash.webp' };
+
+/* 8) UI 套件：导航图标 / 副本横幅 / 纸艺 9-slice 面板 */
+for (const it of navIcons()) {
+  await toWebp(it.svg, path.join(OUT, 'ui', `${it.key}.webp`), 96, 96, 92);
+  manifest.nav.push(it.key);
+}
+for (const it of bannerSvgs()) {
+  await toWebp(it.svg, path.join(OUT, 'ui', `${it.key}.webp`), 720, 240, 86);
+  manifest.banners.push(it.key);
+}
+await toWebp(panelSvg(), path.join(OUT, 'ui/panel.webp'), 192, 192, 92);
+manifest.ui = { panel: 'ui/panel.webp' };
+
+/* 9) VFX 序列帧条（亮度图，运行时染色） */
+for (const def of FX_DEFS) {
+  await toWebp(fxStripSvg(def), path.join(OUT, 'fx', `fx_${def.key}.webp`), def.size * def.n, def.size, 88);
+  manifest.fx.push({ key: def.key, w: def.size, n: def.n });
+}
 
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1));
 console.log(`art built in ${((Date.now() - t0) / 1000).toFixed(1)}s`);

@@ -53,8 +53,9 @@ function mushroomCap(cap, capD, spots, w, h) {
       `<circle cx="${160 + s[0] * w}" cy="${168 - s[1] * h}" r="${s[2]}" fill="${spots}" stroke="${OL}" stroke-width="2.4" opacity=".95"/>`).join('');
 }
 
-export function heroSvg(key) {
+export function heroSvg(key, pose) {
   const c = HERO_CFG[key] || HERO_CFG.novice;
+  const atk = pose === 'attack';
   const defs = lin('capG', [[0, c.cap], [1, c.capD]]) + lin('clothG', [[0, c.cloth], [1, c.clothD]]) +
     rad('skinG', [[0, '#fff6de'], [1, '#f6dcb2']], '0.4', '0.35', '0.85') +
     (c.cape ? lin('capeG', [[0, c.cape], [1, '#3b2a23']]) : '');
@@ -180,14 +181,15 @@ export function heroSvg(key) {
   /* 前臂 + 武器（右手持握） */
   g += `<ellipse cx="214" cy="270" rx="20" ry="30" fill="url(#clothG)" stroke="${OL}" stroke-width="8" transform="rotate(-18 214 270)"/>`;
   g += `<circle cx="228" cy="292" r="15" fill="#fff0d2" stroke="${OL}" stroke-width="7"/>`;
-  g += weaponSvg(c.weapon, c);
+  g += weaponSvg(c.weapon, c, pose);
 
   /* 560×400：向左右扩画布防武器/法杖被裁切，角色中心在 x=260（原 160 + 100） */
-  return svg(560, 400, '<g transform="translate(100 0)">' + g + '</g>', defs);
+  return svg(560, 400, '<g transform="translate(100 0)"><g' + (atk ? ' transform="rotate(-4 160 360) translate(0 -4)"' : '') + '>' + g + '</g></g>', defs);
 }
 
-function weaponSvg(type, c) {
-  const wrap = (inner, tx, ty, rot) => `<g transform="translate(${tx} ${ty}) rotate(${rot})">${inner}</g>`;
+function weaponSvg(type, c, pose) {
+  const extra = pose === 'attack' ? -34 : 0;
+  const wrap = (inner, tx, ty, rot) => `<g transform="translate(${tx} ${ty}) rotate(${rot + extra})">${inner}</g>`;
   if (type === 'wood' || type === 'sword') {
     const blade = type === 'wood' ? '#e6c28f' : '#eaf2fa';
     const bladeD = type === 'wood' ? '#b58a55' : '#a9bfd6';

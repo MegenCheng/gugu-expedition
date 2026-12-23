@@ -11,6 +11,18 @@
   "hero_ranger",
   "hero_demonhunter"
  ],
+ "heroAttacks": [
+  "hero_novice_attack",
+  "hero_warrior_attack",
+  "hero_berserker_attack",
+  "hero_paladin_attack",
+  "hero_mage_attack",
+  "hero_elementalist_attack",
+  "hero_arcanist_attack",
+  "hero_archer_attack",
+  "hero_ranger_attack",
+  "hero_demonhunter_attack"
+ ],
  "avatars": [
   "avatar_novice",
   "avatar_warrior",
@@ -93,6 +105,22 @@
   "equip_thorn_necklace",
   "equip_thorn_ring"
  ],
+ "frames": [
+  "frame_0",
+  "frame_1",
+  "frame_2",
+  "frame_3",
+  "frame_4",
+  "frame_5"
+ ],
+ "empties": [
+  "empty_weapon",
+  "empty_helmet",
+  "empty_armor",
+  "empty_boots",
+  "empty_necklace",
+  "empty_ring"
+ ],
  "skills": [
   "skill_smash",
   "skill_whirl",
@@ -147,8 +175,86 @@
   "ch5_citadel",
   "tower_corridor"
  ],
+ "fx": [
+  {
+   "key": "hit",
+   "w": 192,
+   "n": 6
+  },
+  {
+   "key": "crit",
+   "w": 224,
+   "n": 8
+  },
+  {
+   "key": "spin",
+   "w": 224,
+   "n": 8
+  },
+  {
+   "key": "ring",
+   "w": 256,
+   "n": 8
+  },
+  {
+   "key": "beam",
+   "w": 256,
+   "n": 6
+  },
+  {
+   "key": "meteor",
+   "w": 288,
+   "n": 10
+  },
+  {
+   "key": "rain",
+   "w": 192,
+   "n": 8
+  },
+  {
+   "key": "burst",
+   "w": 224,
+   "n": 8
+  },
+  {
+   "key": "shield",
+   "w": 256,
+   "n": 10
+  },
+  {
+   "key": "shieldbreak",
+   "w": 192,
+   "n": 8
+  },
+  {
+   "key": "burn",
+   "w": 128,
+   "n": 4
+  },
+  {
+   "key": "level",
+   "w": 256,
+   "n": 10
+  }
+ ],
+ "nav": [
+  "nav_dungeon",
+  "nav_mine",
+  "nav_manor",
+  "nav_ach",
+  "nav_bag"
+ ],
+ "banners": [
+  "banner_dungeon",
+  "banner_mine",
+  "banner_manor"
+ ],
+ "ui": {
+  "panel": "ui/panel.webp"
+ },
  "brand": {
   "app_icon": "brand/app_icon_512.png",
-  "logo": "brand/logo.webp"
+  "logo": "brand/logo.webp",
+  "splash": "brand/splash.webp"
  }
 }

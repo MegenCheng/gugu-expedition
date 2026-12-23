@@ -55,12 +55,27 @@ ok(manifest.equips.length === 42, '42 个装备图标（6 套系 × 6 部位）'
 ok(manifest.skills.length === 30, '30 个技能图标');
 ok(manifest.runes.length === 12, '12 个符文图标');
 ok(manifest.scenes.length === 6, '6 张场景背景');
+ok(manifest.heroAttacks.length === 10, '10 张英雄挥击姿态');
+ok(manifest.frames.length === 6, '6 个品质框');
+ok(manifest.empties.length === 6, '6 个空槽剪影');
+ok(manifest.nav.length === 5, '5 个导航美术图标');
+ok(manifest.banners.length === 3, '3 张副本/矿山/庄园横幅');
+ok(manifest.ui && manifest.ui.panel === 'ui/panel.webp', '9-slice 纸艺弹窗面板');
+ok(manifest.brand.splash === 'brand/splash.webp' && manifest.brand.logo, '启动页与 Logo');
+ok(manifest.fx.length === 12 && manifest.fx.every(f => f.w >= 128 && f.n >= 4), '12 组 VFX 序列帧规格');
 for (const [d, arr] of [['hero', manifest.heroes], ['avatar', manifest.avatars], ['enemy', manifest.enemies], ['boss', manifest.bosses], ['pet', manifest.pets], ['bg', manifest.scenes]]) {
   const miss = arr.filter(k => !existsSync(path.join(ART, d, (d === 'boss' ? k : d === 'bg' ? k : k) + '.webp')));
   // 目录内直接按文件名核验
   const files = readdirSync(path.join(ART, d));
   ok(files.length >= arr.length && arr.every(k => files.some(f => f.indexOf(k.replace(/^pet_/, '')) >= 0)), d + ' 目录资产齐全', { n: files.length });
 }
+for (const [k, n] of [['fx', 12], ['ui', 9], ['equip', 54], ['hero', 20]]) {
+  const files = readdirSync(path.join(ART, k));
+  ok(files.length >= n, k + ' 目录文件数 ' + files.length + ' ≥ ' + n);
+  if (k === 'fx') ok(manifest.fx.every(f => files.indexOf('fx_' + f.key + '.webp') >= 0), 'VFX 帧条文件齐全');
+  if (k === 'ui') ok(['nav_dungeon', 'nav_mine', 'nav_manor', 'nav_ach', 'nav_bag', 'banner_dungeon', 'banner_mine', 'banner_manor', 'panel'].every(x => files.indexOf(x + '.webp') >= 0), 'UI 套件文件齐全', files);
+}
+ok(existsSync(path.join(ART, 'brand/logo.webp')) && existsSync(path.join(ART, 'brand/splash.webp')), '品牌 Logo 与启动页存在');
 for (const [nm, px] of [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]]) {
   const p = path.join(DIR, 'android/res/mipmap-' + nm, 'ic_launcher.png');
   ok(existsSync(p) && statSync(p).size > 200, 'mipmap-' + nm + ' 图标存在（' + px + 'px）');
@@ -69,10 +84,14 @@ for (const [nm, px] of [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 14
 // 1) 正常加载：预加载完成 & 全部核心贴图就绪
 await send('Page.navigate', { url: URL });
 await sleep(2600);
-const pre = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, total: GG.Art.total, done: GG.Art.done, failed: GG.Art.failed, imgs: Object.keys(GG.Art.imgs).filter(function(k){ var i = GG.Art.imgs[k]; return i && i.complete && i.naturalWidth > 0; }).length, heroImg: !!GG.Art.get('hero_novice'), scene: GG.Art.sceneForStage(1), boss: GG.Art.bossForStage(46), tower: GG.Art.sceneForStage(120) })`));
+const pre = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, total: GG.Art.total, done: GG.Art.done, failed: GG.Art.failed, imgs: Object.keys(GG.Art.imgs).filter(function(k){ var i = GG.Art.imgs[k]; return i && i.complete && i.naturalWidth > 0; }).length, heroImg: !!GG.Art.get('hero_novice'), heroAtk: !!GG.Art.get('hero_novice_attack'), fxCount: Object.keys(GG.Art.fxDims).filter(function(k){ return GG.Art.fxHas(k); }).length, scene: GG.Art.sceneForStage(1), boss: GG.Art.bossForStage(46), tower: GG.Art.sceneForStage(120), bootGone: (function(){ var b = document.getElementById('boot'); return !b || b.style.display === 'none' || b.classList.contains('boot-done'); })(), splashOk: !!(document.querySelector('.boot-splash') && document.querySelector('.boot-splash').naturalWidth > 0), nav: Array.from(document.querySelectorAll('.nav-ico-img')).map(function(i){ return i.naturalWidth > 0; }), emptyIcons: Array.from(document.querySelectorAll('.slot.empty .s-art')).map(function(i){ return { src: i.getAttribute('src'), ok: i.naturalWidth > 0, shown: i.style.display !== 'none' }; }) })`));
 ok(pre.enabled === true && pre.ready === true, '美术资源预加载完成', pre);
 ok(pre.failed === 0 && pre.done === pre.total && pre.total >= 36, '核心贴图 0 失败（' + pre.done + '/' + pre.total + '）', pre);
 ok(pre.imgs === pre.total && pre.heroImg, '全部核心贴图可解码（' + pre.imgs + ' 张）', pre);
+ok(pre.total >= 58 && pre.heroAtk && pre.fxCount === 12, '预加载含 10 挥击姿态 + 12 组 VFX（共 ' + pre.total + ' 张）', pre);
+ok(pre.bootGone && pre.splashOk, '启动页展示后自动隐藏', { bootGone: pre.bootGone, splashOk: pre.splashOk });
+ok(pre.nav.length === 5 && pre.nav.every(Boolean), '5 个导航美术图标加载', pre.nav);
+ok(pre.emptyIcons.length === 6 && pre.emptyIcons.every(i => i.ok && i.shown && /empty_(weapon|helmet|armor|boots|necklace|ring)\.webp$/.test(i.src)), '6 个空槽剪影图标加载', pre.emptyIcons);
 ok(pre.scene === 'ch1_meadow' && pre.boss === 'scorpion' && pre.tower === 'tower_corridor', '场景/BOSS 按章节映射正确', pre);
 await shot('art-01-battle.png');
 
@@ -85,6 +104,9 @@ await ev(`(function(){ var s = GG.state.save; var slots = ['weapon','helmet','ar
 await sleep(400);
 const slotIcons = JSON.parse(await ev(`JSON.stringify(Array.from(document.querySelectorAll('.slot .s-art')).map(function(i){ return { src: i.getAttribute('src'), shown: i.style.display !== 'none', ok: i.complete && i.naturalWidth > 0 }; }))`));
 ok(slotIcons.length === 6 && slotIcons.every(i => i.shown && i.ok && /assets\/art\/equip\/equip_(gugu|fire|thorn|t[1-4])_/.test(i.src)), '装备格 6 件图标加载（含 3 套套装图标）', slotIcons.map(i => i.src));
+const framesUi = JSON.parse(await ev(`JSON.stringify({ frames: Array.from(document.querySelectorAll('.slot .s-frame')).map(function(i){ return { src: i.getAttribute('src'), shown: i.style.display !== 'none', ok: i.complete && i.naturalWidth > 0 }; }), borderImg: getComputedStyle(document.getElementById('modalCard')).borderImageSource })`));
+ok(framesUi.frames.length === 6 && framesUi.frames.every(i => i.shown && i.ok && /frame_[0-5]\.webp$/.test(i.src)), '装备格 6 个品质框叠加加载', framesUi.frames.map(i => i.src));
+ok(/panel\.webp/.test(framesUi.borderImg), '弹窗 9-slice 纸艺面板生效', framesUi.borderImg);
 await ev(`document.getElementById('btnChar').click()`); await sleep(450);
 const charUi = JSON.parse(await ev(`JSON.stringify({ avatar: (document.querySelector('.char-avatar-img') || {}).src || '', avatarOk: !!(document.querySelector('.char-avatar-img') && document.querySelector('.char-avatar-img').naturalWidth > 0), skImgs: Array.from(document.querySelectorAll('.sk-art')).map(function(i){ return i.naturalWidth > 0; }), rnImgs: Array.from(document.querySelectorAll('.rn-art')).map(function(i){ return i.naturalWidth > 0; }) })`));
 ok(/avatar_elementalist\.webp$/.test(charUi.avatar) && charUi.avatarOk, '人物面板职业头像已替换为美术头像', charUi.avatar);
@@ -98,6 +120,23 @@ const bagIcons = JSON.parse(await ev(`JSON.stringify(Array.from(document.querySe
 ok(bagIcons.length === 2 && bagIcons.every(i => i.ok), '背包装备行显示装备图标', bagIcons);
 await shot('art-03-bag.png');
 await ev(`document.getElementById('mOk').click()`); await sleep(200);
+/* 横幅：副本/矿山/庄园 */
+const bannerCheck = [];
+for (const [btn, name] of [['btnDungeon', 'banner_dungeon'], ['btnMine', 'banner_mine'], ['btnManor', 'banner_manor']]) {
+  await ev(`document.getElementById(${JSON.stringify(btn)}).click()`); await sleep(420);
+  const r = JSON.parse(await ev(`(function(){ var i = document.querySelector('.m-banner img'); return JSON.stringify({ src: i ? i.getAttribute('src') : '', ok: !!(i && i.complete && i.naturalWidth > 0), title: document.getElementById('modalTitle').textContent }); })()`));
+  bannerCheck.push(r);
+  if (btn === 'btnDungeon') await shot('art-06-dungeon-banner.png');
+  await ev(`document.getElementById('mOk').click()`); await sleep(180);
+}
+ok(bannerCheck.every((b, i) => b.ok && b.src.indexOf(['banner_dungeon', 'banner_mine', 'banner_manor'][i] + '.webp') >= 0), '副本/矿山/庄园横幅加载', bannerCheck);
+
+/* VFX 序列帧：触发升级星芒并截图 */
+const fxState = JSON.parse(await ev(`(function(){ GG.Battle.spawnFx('level', null, null, 0.95, '#ffe08a'); GG.Battle.spawnFx('shield', 130, 300, 0.6, '#8fd3ff'); GG.Battle.spawnFx('crit', 240, 300, 0.5, '#ffd166'); var f = GG.Battle.state.fx; return JSON.stringify({ kinds: f.map(function(x){ return x.kind; }), fxHas: Object.keys(GG.Art.fxDims).every(function(k){ return GG.Art.fxHas(k); }), sheetOk: ['fx_level', 'fx_shield', 'fx_crit'].every(function(k){ var i = GG.Art.get(k); return i && i.naturalWidth > 0; }) }); })()`));
+ok(fxState.kinds.indexOf('level') >= 0 && fxState.kinds.indexOf('shield') >= 0 && fxState.kinds.indexOf('crit') >= 0 && fxState.fxHas && fxState.sheetOk, 'VFX 序列帧已触发且可绘制', fxState);
+await sleep(170); await shot('art-07-fx.png');
+await sleep(950);
+
 await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
 await sleep(300); await shot('art-04-small.png');
 const smallOv = JSON.parse(await ev(`JSON.stringify({ sw: document.documentElement.scrollWidth, iw: innerWidth })`));
@@ -107,8 +146,8 @@ ok(smallOv.sw <= smallOv.iw + 1, '320×568 无横向溢出', smallOv);
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
 await send('Page.navigate', { url: URL + '?art=0' });
 await sleep(1400);
-const fb = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, imgs: Object.keys(GG.Art.imgs).length, avatar: !!document.querySelector('.char-avatar-img'), heroFallback: GG.Art.get('hero_novice') === null })`));
-ok(fb.enabled === false && fb.imgs === 0 && fb.heroFallback, '?art=0 禁用美术并回退矢量', fb);
+const fb = JSON.parse(await ev(`JSON.stringify({ enabled: GG.Art.enabled, ready: GG.Art.ready, imgs: Object.keys(GG.Art.imgs).length, avatar: !!document.querySelector('.char-avatar-img'), heroFallback: GG.Art.get('hero_novice') === null, navFallback: document.querySelectorAll('.nav-ico.no-art').length })`));
+ok(fb.enabled === false && fb.imgs === 0 && fb.heroFallback && fb.navFallback === 5, '?art=0 禁用美术并回退矢量（导航回退文字）', fb);
 await shot('art-05-fallback.png');
 
 ok(errors.length === 0, '全程无报错', errors.slice(0, 5));

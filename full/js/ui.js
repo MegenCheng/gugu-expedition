@@ -164,6 +164,7 @@
         '<span class="s-enh" style="display:none"></span>' +
         '<svg viewBox="0 0 24 24" aria-hidden="true">' + SLOT_ICONS[slot.key] + '</svg>' +
         '<img class="s-art" alt="" style="display:none">' +
+        '<img class="s-frame" alt="" style="display:none">' +
         '<span class="s-info"><span class="s-name">' + slot.name + '</span><span class="s-stat">空</span></span>';
       el.addEventListener('click', function () {
         if (S.save.selected === slot.key) return;
@@ -185,13 +186,14 @@
       el.classList.toggle('sel', sv.selected === slot.key);
       el.style.setProperty('--rar', rar ? rar.color : 'transparent');
       var enh = el.querySelector('.s-enh'), set = el.querySelector('.s-set'), lk = el.querySelector('.s-lock');
-      var sArt = el.querySelector('.s-art'), sSvg = el.querySelector('svg');
+      var sArt = el.querySelector('.s-art'), sSvg = el.querySelector('svg'), sFrame = el.querySelector('.s-frame');
       var aNow = artOn();
       if (it) {
         var st = L.itemStats(it, enhLv);
         if (aNow && aNow.equipUrl(it)) {
           sArt.src = aNow.equipUrl(it); sArt.style.display = ''; sSvg.style.display = 'none';
-        } else { sArt.style.display = 'none'; sSvg.style.display = ''; }
+          if (sFrame) { sFrame.src = aNow.frameUrl(it.rar); sFrame.style.display = ''; }
+        } else { sArt.style.display = 'none'; sSvg.style.display = ''; if (sFrame) sFrame.style.display = 'none'; }
         el.querySelector('.s-name').textContent = rar.name + '·' + slot.name;
         el.querySelector('.s-stat').textContent = L.statShort(st.key, st.value);
         enh.style.display = enhLv > 0 ? '' : 'none';
@@ -204,8 +206,9 @@
         el.querySelector('.s-name').textContent = slot.name;
         el.querySelector('.s-stat').textContent = '空';
         enh.style.display = 'none'; set.style.display = 'none'; lk.style.display = 'none';
-        if (sArt) sArt.style.display = 'none';
-        if (sSvg) sSvg.style.display = '';
+        if (sFrame) sFrame.style.display = 'none';
+        if (aNow) { sArt.src = aNow.emptyUrl(slot.key); sArt.style.display = ''; sSvg.style.display = 'none'; }
+        else { if (sArt) sArt.style.display = 'none'; if (sSvg) sSvg.style.display = ''; }
       }
     });
   }
@@ -230,7 +233,7 @@
     (it.affixes || []).forEach(function (a) { extras.push(L.affixText(a)); });
     var line2 = '<span class="ln" style="color:#8a7462;font-size:11.5px">' + extras.join('　') + '</span>';
     var aNow = artOn();
-    var dIco = aNow ? '<img class="detail-ico" src="' + aNow.equipUrl(it) + '" alt="">' : '';
+    var dIco = aNow ? '<img class="detail-ico" src="' + aNow.equipUrl(it) + '" style="background-image:url(\'' + aNow.frameUrl(it.rar) + '\')" alt="">' : '';
     box.innerHTML = dIco + line1 + line2 + (it.lock ? '<span class="ln" style="color:#b1811c;font-size:10.5px">已锁定：不会被自动替换，也不会被分解</span>' : '');
     var cost = L.enhanceCost(it, enhLv);
     btn.disabled = sv.gold < cost;
@@ -491,6 +494,7 @@
       if (sv.skills[i] && prevSkills.indexOf(sv.skills[i]) < 0) gainedNames.push(D.SKILLS[sv.skills[i]].name);
     }
     Battle.showBanner('转职成功！', c.name + (newSlots > prevSlots ? ' · 技能槽 ' + newSlots : ''), 1.9);
+    if (Battle.spawnFx) Battle.spawnFx('level', null, null, 1.05, '#ffd166');
     setTicker('转职为 <b>' + c.name + '</b>：' + c.desc +
       (gainedNames.length ? '；获得技能「' + gainedNames.join('、') + '」' : '') +
       (newSlots > prevSlots ? '，解锁第 ' + newSlots + ' 个技能槽' : ''));
@@ -756,7 +760,7 @@
   function openDungeonModal(resultText) {
     var sv = S.save, now = Date.now();
     L.recoverDungeons(sv, now);
-    var html = '';
+    var html = '<div class="m-banner"><img src="assets/art/ui/banner_dungeon.webp" alt=""></div>';
     if (resultText) html += '<div class="res-banner">' + resultText + '</div>';
     D.DUNGEONS.forEach(function (d) {
       var rec = sv.dungeons[d.key], req = L.dungeonReqPower(sv.stage, d.key), ok = S.power >= req;
@@ -827,7 +831,7 @@
   function openMineModal(resultText) {
     var sv = S.save, m = sv.mine, now = Date.now();
     L.recoverPicks(sv, now);
-    var html = '';
+    var html = '<div class="m-banner"><img src="assets/art/ui/banner_mine.webp" alt=""></div>';
     if (resultText) html += '<div class="res-banner">' + resultText + '</div>';
     html += '<div class="mine-top">' +
       '<div class="mine-res"><span>矿石</span><b>' + fmt(m.ore) + '</b></div>' +
@@ -899,7 +903,7 @@
   }
   function openManorModal(resultText) {
     var sv = S.save, now = Date.now();
-    var html = '';
+    var html = '<div class="m-banner"><img src="assets/art/ui/banner_manor.webp" alt=""></div>';
     if (resultText) html += '<div class="res-banner">' + resultText + '</div>';
     html += '<p class="m-sub">作物按真实时间生长（关掉游戏也会成熟）；收获奖励随主线关卡提升。</p>';
     for (var i = 0; i < D.MANOR_PLOTS; i++) {
@@ -1088,9 +1092,13 @@
         var it = r.it, pv = r.pv, rar = D.RARITIES[it.rar], slot = D.SLOT_BY_KEY[it.slot];
         var aff = (it.affixes || []).map(function (a) { return L.affixText(a); }).join(' · ') || '无附加词条';
         var dlt = pv.better ? ('↑ +' + fmt(pv.delta)) : (pv.delta === 0 ? '±0' : ('↓ ' + fmt(pv.delta)));
+        var aBag = artOn();
+        var icoHtml = aBag
+          ? '<span class="bag-ico" style="background-image:url(\'' + aBag.frameUrl(it.rar) + '\')"><img class="bag-art" src="' + aBag.equipUrl(it) + '" alt=""></span>'
+          : '<span class="bag-ico" style="background:' + rar.color + '">' + slot.name.charAt(0) + '</span>';
         html += '<div class="bag-row' + (it.lock ? ' locked' : '') + '">' +
           '<div class="bag-main">' +
-            '<span class="bag-ico" style="background:' + rar.color + '">' + (artOn() ? '<img class="bag-art" src="' + artOn().equipUrl(it) + '" alt="">' : slot.name.charAt(0)) + '</span>' +
+            icoHtml +
             '<div class="bag-info">' +
               '<div class="bag-name" style="color:' + rar.color + '">' + rar.name + '·' + slot.name + ' <b>Lv.' + it.ilvl + '</b>' +
                 (it.set && D.SET_BY_ID[it.set] ? ' <em class="bag-set" style="background:' + D.SET_BY_ID[it.set].bg + ';border-color:' + D.SET_BY_ID[it.set].border + ';color:' + D.SET_BY_ID[it.set].color + '">' + D.SET_BY_ID[it.set].glyph + '套</em>' : '') +
@@ -1209,7 +1217,7 @@
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.5.0 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v1.6.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeSave(S.save);
@@ -1351,6 +1359,7 @@
     applyStats({ fullHeal: true }); /* 内部会 autoFillRunes，补上等级/符文槽解锁后的空槽 */
     A.sfx('level');
     Battle.showBanner('Lv.' + level, '升级！生命回满', 1.2);
+    if (Battle.spawnFx) Battle.spawnFx('level', null, null, 0.95, '#ffe08a');
     var runeMsg = '';
     for (var ri = 0; ri < D.RUNE_SLOTS_UNLOCK.length; ri++) {
       var th = D.RUNE_SLOTS_UNLOCK[ri];

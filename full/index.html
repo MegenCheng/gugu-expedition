@@ -9,6 +9,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="boot" aria-hidden="true">
+  <img class="boot-splash" src="assets/art/brand/splash.webp" alt="">
+  <div class="boot-ui">
+    <div class="boot-bar"><i id="bootBar"></i></div>
+    <div class="boot-tip">正在唤醒菇菇远征…</div>
+  </div>
+</div>
 <div id="app">
 
   <header class="topbar">
@@ -85,11 +92,11 @@
     <div class="ticker" id="ticker">点一下神灯，开出你的第一件装备</div>
 
     <nav class="nav-row">
-      <button class="nav-btn" id="btnDungeon"><i class="nav-ico" style="background:#f5a623">副</i><span>副本</span><b class="nav-badge" id="badgeDungeon" style="display:none"></b></button>
-      <button class="nav-btn" id="btnMine"><i class="nav-ico" style="background:#7b8da3">矿</i><span>矿山</span><b class="nav-badge" id="badgeMine" style="display:none"></b></button>
-      <button class="nav-btn" id="btnManor"><i class="nav-ico" style="background:#4caf7d">庄</i><span>庄园</span><b class="nav-badge" id="badgeManor" style="display:none"></b></button>
-      <button class="nav-btn" id="btnAch"><i class="nav-ico" style="background:#9b6be8">成</i><span>成就</span><b class="nav-badge" id="badgeAch" style="display:none"></b></button>
-      <button class="nav-btn" id="btnBag"><i class="nav-ico" style="background:#c98a4b">包</i><span>背包</span><b class="nav-badge" id="badgeBag" style="display:none"></b></button>
+      <button class="nav-btn" id="btnDungeon"><span class="nav-ico"><img class="nav-ico-img" src="assets/art/ui/nav_dungeon.webp" alt=""><i class="nav-ico-fb">副</i></span><span>副本</span><b class="nav-badge" id="badgeDungeon" style="display:none"></b></button>
+      <button class="nav-btn" id="btnMine"><span class="nav-ico"><img class="nav-ico-img" src="assets/art/ui/nav_mine.webp" alt=""><i class="nav-ico-fb">矿</i></span><span>矿山</span><b class="nav-badge" id="badgeMine" style="display:none"></b></button>
+      <button class="nav-btn" id="btnManor"><span class="nav-ico"><img class="nav-ico-img" src="assets/art/ui/nav_manor.webp" alt=""><i class="nav-ico-fb">庄</i></span><span>庄园</span><b class="nav-badge" id="badgeManor" style="display:none"></b></button>
+      <button class="nav-btn" id="btnAch"><span class="nav-ico"><img class="nav-ico-img" src="assets/art/ui/nav_ach.webp" alt=""><i class="nav-ico-fb">成</i></span><span>成就</span><b class="nav-badge" id="badgeAch" style="display:none"></b></button>
+      <button class="nav-btn" id="btnBag"><span class="nav-ico"><img class="nav-ico-img" src="assets/art/ui/nav_bag.webp" alt=""><i class="nav-ico-fb">包</i></span><span>背包</span><b class="nav-badge" id="badgeBag" style="display:none"></b></button>
     </nav>
   </section>
 

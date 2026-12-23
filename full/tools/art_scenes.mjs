@@ -203,3 +203,48 @@ export function logoSvg() {
     `<text x="156" y="204" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="800" font-size="28" fill="#8a5a2b" letter-spacing="10">GUGU EXPEDITION</text>`;
   return svg(640, 240, g, defs);
 }
+
+/* 启动页 1080×1920（9:16，引导层 cover 展示） */
+export function splashSvg() {
+  const W2 = 1080, H2 = 1920;
+  const defs = lin('sky', [[0, '#79c9ff'], [0.5, '#cdeeff'], [1, '#fff1d2']]) +
+    rad('sun', [[0, '#fffbe0', 0.95], [0.5, '#ffe08a', 0.6], [1, '#ffe08a', 0]]) +
+    lin('gnd', [[0, '#a6e37f'], [0.5, '#7fce62'], [1, '#4ea344']]) +
+    lin('txt', [[0, '#ff8a4d'], [0.5, '#f5a623'], [1, '#c97a00']]) +
+    lin('cap', [[0, '#ff8a6c'], [1, '#d9443e']]);
+  let g = `<rect width="${W2}" height="${H2}" fill="url(#sky)"/>`;
+  g += `<circle cx="790" cy="420" r="330" fill="url(#sun)"/><circle cx="790" cy="420" r="128" fill="#ffe9a0"/><circle cx="750" cy="378" r="40" fill="#fff6cc" opacity=".7"/>`;
+  g += cloud(210, 300, 2.6, 0.95) + cloud(820, 210, 2.0, 0.9) + cloud(520, 470, 1.5, 0.8) + cloud(920, 680, 1.7, 0.7);
+  g += `<path d="M0 1180 C190 1050, 380 1120, 560 1070 C740 1020, 900 1110, 1080 1040 L1080 1920 L0 1920 Z" fill="#c8edc6"/>`;
+  g += `<path d="M0 1280 C200 1180, 420 1250, 640 1200 C820 1160, 950 1240, 1080 1190 L1080 1920 L0 1920 Z" fill="#a4dd9a"/>`;
+  g += bigMushroom(170, 1300, 1.25, '#ffd166', '#fff0c0', '#fff2dc', '#ffd166') + bigMushroom(920, 1340, 1.5, '#8f6bff', '#d7c4ff', '#e8ddff', '#b28cff');
+  g += `<path d="M0 1380 C240 1310, 480 1370, 720 1340 C880 1320, 990 1350, 1080 1320 L1080 1920 L0 1920 Z" fill="url(#gnd)"/>`;
+  /* 主角大头 */
+  g += `<ellipse cx="540" cy="1200" rx="280" ry="46" fill="#2f6a3a" opacity=".22"/>`;
+  g += `<path d="M388 1160 C372 1010, 386 900, 414 800 L666 800 C694 900, 708 1010, 692 1160 C630 1200, 450 1200, 388 1160 Z" fill="#fff1d6" stroke="${OL}" stroke-width="26" stroke-linejoin="round"/>`;
+  g += `<path d="M430 910 C490 944, 590 944, 650 910" fill="none" stroke="#ffd166" stroke-width="50" stroke-linecap="round"/>`;
+  g += `<path d="M468 1010 L468 1128 M612 1010 L612 1128" stroke="#e8cfa6" stroke-width="18" stroke-linecap="round"/>`;
+  g += `<path d="M242 792 C264 510, 420 388, 540 388 C660 388, 816 510, 838 792 C650 880, 430 880, 242 792 Z" fill="url(#cap)" stroke="${OL}" stroke-width="28" stroke-linejoin="round"/>`;
+  g += `<path d="M318 644 C344 500, 442 442, 522 434" fill="none" stroke="#ffffff" stroke-width="34" stroke-linecap="round" opacity=".4"/>`;
+  [[-0.3, 0.42, 52], [0.14, 0.68, 66], [0.33, 0.38, 40], [-0.05, 0.24, 32], [-0.44, 0.22, 34]].forEach(s => {
+    g += `<circle cx="${540 + s[0] * 560}" cy="${792 - s[1] * 404}" r="${s[2]}" fill="#fff4e0" stroke="${OL}" stroke-width="14"/>`;
+  });
+  g += `<ellipse cx="448" cy="974" rx="40" ry="54" fill="#3b2a23"/><ellipse cx="632" cy="974" rx="40" ry="54" fill="#3b2a23"/>`;
+  g += `<circle cx="432" cy="952" r="16" fill="#fff"/><circle cx="616" cy="952" r="16" fill="#fff"/>`;
+  g += `<ellipse cx="360" cy="1048" rx="48" ry="26" fill="#ff8f8a" opacity=".5"/><ellipse cx="720" cy="1048" rx="48" ry="26" fill="#ff8f8a" opacity=".5"/>`;
+  g += `<path d="M496 1052 Q540 1090 584 1052" fill="none" stroke="${OL}" stroke-width="22" stroke-linecap="round"/>`;
+  /* 小跟班 */
+  g += `<path d="M150 1168 C150 1070, 226 1022, 292 1022 C358 1022, 434 1070, 434 1168 C352 1200, 232 1200, 150 1168 Z" fill="#72d66c" stroke="${OL}" stroke-width="20" stroke-linejoin="round"/>` +
+    `<ellipse cx="246" cy="1084" rx="40" ry="22" fill="#fff" opacity=".45" transform="rotate(-20 246 1084)"/>` +
+    `<circle cx="248" cy="1120" r="17" fill="#33261f"/><circle cx="340" cy="1120" r="17" fill="#33261f"/><circle cx="242" cy="1112" r="6" fill="#fff"/><circle cx="334" cy="1112" r="6" fill="#fff"/>` +
+    `<path d="M270 1158 Q294 1176 318 1158" fill="none" stroke="${OL}" stroke-width="12" stroke-linecap="round"/>`;
+  g += star4(160, 560, 34, '#ffe08a', 0.95) + star4(914, 890, 26, '#ffffff', 0.9) + star4(280, 330, 18, '#ffffff', 0.85) + star4(880, 480, 16, '#ffe08a', 0.9);
+  /* 标题 */
+  g += `<text x="540" y="1470" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC','SimHei',sans-serif" font-weight="900" font-size="168" fill="url(#txt)" stroke="${OL}" stroke-width="24" paint-order="stroke" letter-spacing="10">菇菇远征</text>`;
+  g += `<text x="540" y="1556" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="800" font-size="44" fill="#8a5a2b" letter-spacing="16">GUGU EXPEDITION</text>`;
+  g += `<text x="540" y="1650" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="700" font-size="38" fill="#6b5546" letter-spacing="8">离线单机 · 放置远征</text>`;
+  /* 底部草丛/花 */
+  for (let i = 0; i < 9; i++) g += tuft(60 + i * 122, 1840 - (i % 2) * 26, 3.2, '#3f8a45', '#6cc062');
+  for (let i = 0; i < 8; i++) g += flower(90 + i * 128, 1778 + (i % 3) * 22, ['#ff8fb0', '#ffe066', '#ffffff', '#b59bff'][i % 4], 3.4);
+  return svg(W2, H2, g, defs);
+}
