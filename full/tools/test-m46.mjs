@@ -374,6 +374,19 @@ await click('#btnSettings'); await sleep(200);
 const setBlock = await js(`({ modal: !document.getElementById('modal').classList.contains('hidden'), toast: document.getElementById('toast').textContent })`);
 ok(!setBlock.modal && setBlock.toast.indexOf('试炼进行中') >= 0, '试炼中设置被屏蔽', setBlock);
 
+/* 试炼中 点灯/连开/神灯/强化/锁定/同伴/人物面板 同样被屏蔽（否则可中途换装回血、改技能符文，破坏不回血与评级口径） */
+const uiBefore = await js(`(function(){ var s = GG.state.save, h = GG.Battle.state.hero; return { oil: s.oil, gold: s.gold, lampLv: s.lampLv, enh: s.slotEnh.weapon, skills: s.skills.join('|'), runes: s.runes.join('|'), comp: s.companions.team.join('|'), power: GG.state.power, hp: h.hp, buff: !!h.buff, shield: h.shield, lock: s.equipped.weapon.lock, bg: document.getElementById('modalTitle').textContent }; })()`);
+const uiBlocked = [];
+for (const sel of ['#btnLamp', '#btnTen', '#btnUpLamp', '#btnEnhance', '#btnLockEquip', '#btnComp', '#btnChar']) {
+  const dis = await ev(`(function(){ var el = document.querySelector('${sel}'); return !!(el && el.disabled); })()`);
+  await click(sel); await sleep(110);
+  const r = await js(`(function(){ return { toast: document.getElementById('toast').textContent, modal: !document.getElementById('modal').classList.contains('hidden'), title: document.getElementById('modalTitle').textContent }; })()`);
+  uiBlocked.push({ sel: sel, dis: dis, toast: r.toast, modal: r.modal, title: r.title });
+}
+const uiAfter = await js(`(function(){ var s = GG.state.save, h = GG.Battle.state.hero; return { oil: s.oil, gold: s.gold, lampLv: s.lampLv, enh: s.slotEnh.weapon, skills: s.skills.join('|'), runes: s.runes.join('|'), comp: s.companions.team.join('|'), power: GG.state.power, hp: h.hp, buff: !!h.buff, shield: h.shield, lock: s.equipped.weapon.lock, bg: document.getElementById('modalTitle').textContent }; })()`);
+ok(uiBlocked.every(b => !b.modal) && uiBlocked.filter(b => !b.dis).every(b => b.toast.indexOf('试炼进行中') >= 0), '试炼中点灯/连开/神灯/强化/锁定/同伴/人物面板全部被屏蔽（不打开弹窗并提示）', uiBlocked);
+ok(uiAfter.gold === uiBefore.gold && uiAfter.lampLv === uiBefore.lampLv && uiAfter.enh === uiBefore.enh && uiAfter.skills === uiBefore.skills && uiAfter.runes === uiBefore.runes && uiAfter.comp === uiBefore.comp && uiAfter.power === uiBefore.power && uiAfter.hp === uiBefore.hp && uiAfter.lock === uiBefore.lock && Math.floor(uiAfter.oil) === Math.floor(uiBefore.oil), '试炼中被屏蔽的操作不改动任何存档/属性/血量/灯油', { before: uiBefore, after: uiAfter });
+
 /* 2.3 限时爆发计时结束 → 评级与奖励（把 t 推到 60） */
 const dpsEnd = await js(`(function(){
   var B = GG.Battle.state, ch = B.challenge, s = GG.state.save;
@@ -435,16 +448,17 @@ const survDie = await js(`(function(){
   var B = GG.Battle.state, h = B.hero, ch = B.challenge;
   ch.t = 32; /* 死亡时 t≥30 应为 C 级 */
   h.hp = 1;
-  /* 让最近的敌人立刻出手 */
-  var e = B.enemies.filter(function(x){ return !x.dead; })[0];
-  if (!e) { var d = GG.L.challengeEnemy('survive', GG.state.save.stage, 0); e = { idx:0, x:h.x + 50, yJit:0, hp:d.maxHp, maxHp:d.maxHp, atk:99999, baseAtk:99999, isBoss:false, isChap:false, kind:d.kind, speed:0, state:'windup', timer:0.01, flash:0, seed:0, dead:false, deadT:0, lunge:0, enraged:false, enrageT:0, gold:0, exp:0, atkGap:1, surge:0, burn:null }; B.enemies.push(e); }
-  else { e.atk = 99999; e.baseAtk = 99999; e.state = 'windup'; e.timer = 0.01; e.x = h.x + 50; }
+  /* 场上保证至少 2 只敌人同时在 windup，验证死亡同帧剩余旧敌人不会追打重置后的主线英雄 */
+  var d = GG.L.challengeEnemy('survive', GG.state.save.stage, 0);
+  while (B.enemies.filter(function(x){ return !x.dead; }).length < 2) B.enemies.push({ idx:B.enemies.length, x:h.x + 50, yJit:0, hp:d.maxHp, maxHp:d.maxHp, atk:99999, baseAtk:99999, isBoss:false, isChap:false, kind:d.kind, speed:0, state:'windup', timer:0.01, flash:0, seed:0, dead:false, deadT:0, lunge:0, enraged:false, enrageT:0, gold:0, exp:0, atkGap:1, surge:0, burn:null });
+  B.enemies.forEach(function(x){ if (!x.dead) { x.atk = 99999; x.baseAtk = 99999; x.state = 'windup'; x.timer = 0.01; x.x = h.x + 50; x.lunge = 0; } });
   for (var i = 0; i < 20 && B.challenge; i++) GG.Battle.update(0.05);
   var r = B.challengeResult;
-  return { inCh: !!B.challenge, res: r, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', title: document.getElementById('modalTitle').textContent, sub: (document.querySelector('.ch-result-sub')||{}).innerText || '', best: GG.state.save.chBest.survive, phase: B.phase };
+  return { inCh: !!B.challenge, res: r, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', title: document.getElementById('modalTitle').textContent, sub: (document.querySelector('.ch-result-sub')||{}).innerText || '', best: GG.state.save.chBest.survive, phase: B.phase, heroHp: B.hero.hp, heroMax: GG.state.stats.hp, dead: B.hero.dead };
 })()`);
 ok(!survDie.inCh && survDie.res && survDie.res.mode === 'survive' && survDie.res.reason === 'dead' && survDie.res.tier === 'C', '生存试炼：死亡立即结束（t≥30 → C 级）', survDie.res);
 ok(survDie.title === '试炼结算' && survDie.sub.indexOf('英雄倒下') >= 0 && survDie.best === 'C', '生存失败结算：文案与最佳 C', survDie);
+ok(survDie.phase === 'fight' && survDie.heroHp === survDie.heroMax && survDie.heroMax > 0 && survDie.dead === 0, '生存死亡结算后：同帧剩余旧敌人不再追打主线英雄（主线满血、非阵亡态）', { phase: survDie.phase, heroHp: survDie.heroHp, heroMax: survDie.heroMax, dead: survDie.dead });
 await shot('m46-07-survive-result.png');
 await click('#modalBody #mOk'); await sleep(200);
 
@@ -495,12 +509,24 @@ const brEnd = await js(`(function(){
     GG.Battle.update(0.05);
   }
   var r = B.challengeResult;
-  return { res: r, inCh: !!B.challenge, title: document.getElementById('modalTitle').textContent, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', best: s.chBest.bossrush, slot: s.chSlot, ring: s.equipped.ring && s.equipped.ring.rar, stage: s.stage };
+  return { res: r, inCh: !!B.challenge, title: document.getElementById('modalTitle').textContent, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', best: s.chBest.bossrush, slot: s.chSlot, ring: s.equipped.ring && s.equipped.ring.rar, stage: s.stage, rage: B.hero.rage, timers: B.hero.skillTimers.join(','), phase: B.phase };
 })()`);
 ok(!brEnd.inCh && brEnd.res && brEnd.res.mode === 'bossrush' && brEnd.res.kills === 3 && brEnd.res.reason === 'kill' && brEnd.res.tier === 'S', '首领连战：击败 3 只 → 结算（用时短评 S）', brEnd.res);
 ok(brEnd.title === '试炼结算' && brEnd.rank === 'S' && brEnd.rows.indexOf('击败首领') >= 0 && brEnd.rows.indexOf('装备 4 件') >= 0 && brEnd.rows.indexOf('戒指') >= 0, '首领连战结算：3/3、4 件戒指装备奖励', brEnd.rows);
 ok(brEnd.best === 'S' && brEnd.slot === 'ring' && brEnd.stage === stage0, '首领连战：最佳 S、部位 ring、主线关卡不变', brEnd);
+ok(brEnd.rage === 0 && brEnd.timers === '0.7,1.3,1.9' && brEnd.phase === 'fight', '首领连战：技能击杀末只首领后不把技能冷却/灯焰能量串改到主线', { rage: brEnd.rage, timers: brEnd.timers, phase: brEnd.phase });
 await shot('m46-09-bossrush-result.png');
+await click('#modalBody #mOk'); await sleep(200);
+
+/* 4.x 首领连战瞬间放弃：D 级、不计奖励（D 级金币保底也不发）、不标新纪录、回到主线满血 */
+await ev(`(function(){ var s = GG.state.save; s.challenges.bossrush.n = 1; GG.UI.renderAll(); })()`);
+const gQ0 = await ev(`GG.state.save.gold`);
+await click('#btnDungeon'); await sleep(350);
+await click('[data-ch="bossrush"]'); await sleep(400);
+await click('#btnQuit'); await sleep(350);
+const brQuit = await js(`(function(){ var s = GG.state.save, r = GG.Battle.state.challengeResult; return { reason: r && r.reason, tier: r && r.tier, gold: s.gold, best: s.chBest.bossrush, n: s.challenges.bossrush.n, life: s.life.dungeon, rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', sub: (document.querySelector('.ch-result-sub')||{}).innerText || '', inCh: !!GG.Battle.state.challenge, hp: GG.Battle.state.hero.hp, hpMax: GG.state.stats.hp, phase: GG.Battle.state.phase }; })()`);
+ok(brQuit.reason === 'quit' && brQuit.tier === 'D' && brQuit.gold === gQ0 && brQuit.best === 'S' && brQuit.n === 0 && !brQuit.inCh && brQuit.phase === 'fight' && brQuit.hp === brQuit.hpMax, '首领连战瞬间放弃：D 级、金币不变（D 级金币保底不发）、最佳仍 S、次数已扣、回主线满血', { brQuit: brQuit, gQ0: gQ0 });
+ok(brQuit.rows.indexOf('未获得奖励') >= 0 && brQuit.sub.indexOf('已放弃') >= 0 && brQuit.sub.indexOf('新纪录') < 0, '首领连战放弃结算：文案「未获得奖励 / 已放弃」且不标新纪录', { rows: brQuit.rows, sub: brQuit.sub });
 await click('#modalBody #mOk'); await sleep(200);
 
 /* ============================================================
@@ -594,20 +620,21 @@ const nrRun = await js(`(function(){
 })()`);
 ok(nrRun.ovAtk === nrRun.expAtk && nrRun.ovHp === nrRun.expHp && nrRun.ovAtk < nrRun.realAtk, '禁符文：试炼属性 = 无符文属性（攻击/生命下降）', nrRun);
 ok(nrRun.savedRunes === 'keen|tough|greed' && nrRun.heroHp === nrRun.expHp, '禁符文：不改存档符文配置、英雄按无符文上限回满', nrRun);
-/* 击杀首领 → S/A/B/C 结算，并清掉 overrideStats */
+/* 击杀首领 → S/A/B/C 结算，并清掉 overrideStats；改为灯焰爆发击杀，同时验证爆发副作用不串改主线状态 */
 const nrEnd = await js(`(function(){
   var B = GG.Battle.state, h = B.hero, ch = B.challenge;
   var boss = B.enemies.filter(function(e){ return e.isBoss && !e.dead; })[0];
   boss.hp = 1; boss.atk = 0; boss.baseAtk = 0;
-  h.skillTimers = [0, 99, 99]; h.castLock = 0; h.atkTimer = 99;
-  var guard = 0;
-  while (B.challenge && guard++ < 40) GG.Battle.update(0.05);
+  h.rage = 100; h.rageAuto = 0;
+  h.skillTimers = [0.7, 1.3, 1.9];
+  var burstOk = GG.Battle.burst();
   var r = B.challengeResult;
-  return { res: r, inCh: !!B.challenge, over: !!B.overrideStats, title: document.getElementById('modalTitle').textContent, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', best: GG.state.save.chBest.restrict, statsAtk: GG.state.stats.atk, heroHp: B.hero.hp, heroMax: GG.state.stats.hp, realAtk: ${nrRun.realAtk} };
+  return { res: r, burstOk: burstOk, inCh: !!B.challenge, over: !!B.overrideStats, title: document.getElementById('modalTitle').textContent, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', best: GG.state.save.chBest.restrict, statsAtk: GG.state.stats.atk, heroHp: B.hero.hp, heroMax: GG.state.stats.hp, realAtk: ${nrRun.realAtk}, rage: h.rage, timers: h.skillTimers.join(','), buff: !!h.buff, shield: h.shield, phase: B.phase };
 })()`);
 ok(!nrEnd.inCh && nrEnd.over === false && nrEnd.res && nrEnd.res.mode === 'restrict' && nrEnd.res.kills === 1 && nrEnd.res.reason === 'kill' && nrEnd.statsAtk === nrEnd.realAtk && nrEnd.heroHp === nrEnd.heroMax, '限制试炼：击杀首领即结算、清空覆盖并按带符文属性回满', nrEnd);
 ok(['S', 'A', 'B', 'C'].indexOf(nrEnd.res.tier) >= 0 && nrEnd.title === '试炼结算' && nrEnd.rank === nrEnd.res.tier && nrEnd.rows.indexOf('限制') >= 0 && nrEnd.rows.indexOf('击杀用时') >= 0, '限制试炼结算：评级与成绩行', nrEnd);
 ok(nrEnd.best === nrEnd.res.tier, '限制试炼：最佳评级写入 chBest.restrict', nrEnd.best);
+ok(nrEnd.burstOk === true && nrEnd.rage === 0 && nrEnd.timers === '0.7,1.3,1.9' && nrEnd.buff === false && nrEnd.shield === 0 && nrEnd.phase === 'fight' && nrEnd.heroHp === nrEnd.heroMax, '限制试炼：灯焰爆发击杀首领后不把「冷却清零/吸血回血」等爆发副作用写到主线', { burstOk: nrEnd.burstOk, rage: nrEnd.rage, timers: nrEnd.timers, buff: nrEnd.buff, shield: nrEnd.shield, phase: nrEnd.phase, heroHp: nrEnd.heroHp, heroMax: nrEnd.heroMax });
 await shot('m46-12-restrict-result.png');
 await click('#modalBody #mOk'); await sleep(200);
 

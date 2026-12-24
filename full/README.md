@@ -10,7 +10,7 @@
 | `release/gugu-expedition-v1.8.0.apk` | 已签名 Android 安装包（约 1.65 MB，Android 7.0+，仅竖屏、全屏；另有中文名副本 `菇菇远征-v1.8.0.apk`） |
 | `index.html` + `style.css` + `js/` | 网页版源码，可直接用浏览器打开或打包（零依赖、零构建、file:// 可运行；`js/art.js` 为美术清单/预加载） |
 | `assets/art/` | M4-Art 完整美术资产（177 个 WebP/PNG，约 1.48 MB；`manifest.json` 为清单）：立绘/挥击姿态/头像/小怪/BOSS/同伴/装备图标/品质框/空槽剪影/技能/符文/场景/导航图标/横幅/9-slice 面板/VFX 帧条/启动页/Logo |
-| `tests/logic.test.mjs` | 纯逻辑单元测试（488 条断言） |
+| `tests/logic.test.mjs` | 纯逻辑单元测试（491 条断言） |
 | `tests/sim.mjs` / `tests/sim-report.txt` | 离线数值模拟器（多技能/符文/套装/新敌型/灼烧/回春/灯焰爆发/关卡词缀 + 贪心配装策略；`BURST=0` / `AFFIX=0` 可分别关闭爆发 / 词缀做对照）与 18 小时报告 |
 | `tools/audit.mjs` | 无头 Chrome 全流程回归（引导/点灯/强化/神灯/转职/同伴/导出导入/离线收益/存档迁移/三档视口） |
 | `tools/playtest.mjs` | 无头 Chrome 实时试玩（108 秒脚本玩家） |
@@ -21,7 +21,7 @@
 | `tools/test-m42.mjs` | M4.2–M4.4 端到端：符文 3 槽/12 符文弹窗/互换/未解锁置灰、3 套套装面板与角标、同伴 8 只/3 位、背包扩容 48→72→96/套装筛选、成就 30、音乐开关与 4 种模式切换、灼烧/护盾/幽灵菇/石甲虫实测（43 项 + 截图 `m42-*.png`；落盘断言 v6） |
 | `tools/test-art.mjs` | M4-Art 验收：资产体积/完整性、预加载 0 失败、6 章场景、装备格/品质框/空槽剪影/背包/面板/头像/技能与符文图标、启动页自动隐藏、3 张横幅、纸艺面板、VFX 序列帧触发、`?art=0` 回退（57 项 + 截图 `art-*.png`） |
 | `tools/test-m45.mjs` | v1.7 端到端：灯焰充能（技能/普攻/击杀）、满槽点击与 6 秒自动释放、无敌人不释放、复活清零；2 倍速第 10 关解锁/切换/只加速战斗时钟/刷新保留；套装保护默认开、背包开关、保护拦截与 ticker；预设 3 槽保存/应用/覆盖/清空/失效件/幂等；v6 存档/导出码/三档视口与 `?art=0`（58 项 + 截图 `m45-*.png`） |
-| `tools/test-m46.mjs` | v1.8 端到端：关卡词缀 HUD/横幅/再生/迟缓/荆棘甲（4%/2.5%）/双生分裂与过关；试炼弹窗 4 卡/次数/部位/今日限制、限时爆发与训练桩、生存 45s 上限 5、首领连战 3 只不回血与指定部位奖励、限制试炼禁技/禁爆发/禁符文、放弃与再来一次、次数耗尽倒计时；GUGU6 导出导入、GUGU5 迁移（`dungeons` 丢弃、`life.dungeon` 保留）、刷新保留；三档视口无溢出/不重叠；`?art=0` 回退（94 项 + 截图 `m46-*.png`） |
+| `tools/test-m46.mjs` | v1.8 端到端：关卡词缀 HUD/横幅/再生/迟缓/荆棘甲（4%/2.5%）/双生分裂与过关；试炼弹窗 4 卡/次数/部位/今日限制、限时爆发与训练桩、生存 45s 上限 5、首领连战 3 只不回血与指定部位奖励、限制试炼禁技/禁爆发/禁符文、放弃与再来一次、次数耗尽倒计时；GUGU6 导出导入、GUGU5 迁移（`dungeons` 丢弃、`life.dungeon` 保留）、刷新保留；三档视口无溢出/不重叠；`?art=0` 回退；试炼中点灯/强化/人物/同伴全屏蔽、放弃不发奖、结算不串主线状态（101 项 + 截图 `m46-*.png`） |
 | `M4.6_v1.8_关卡词缀与副本试炼方案.md` | v1.8 方案与 §15 实施结果（与方案偏差、sim 漂移、测试计数、APK 校验） |
 | `M4.5_v1.7_战斗操作与构筑预设方案.md` | v1.7 方案与实施结果（灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设 / 存档 v5） |
 | `M4.2_内容与体验扩展方案.md` | M4.2–M4.4 方案与实施备注（已实现部分） |
@@ -37,7 +37,7 @@
 3. 应用为沉浸式全屏竖屏；返回键直接退回桌面（自动存档）。设置里可分别开关「音效」与「音乐」。
 4. 存档同时写入应用私有存储（SharedPreferences）与 WebView localStorage；卸载会清数据，换机前建议在「设置 → 导出存档码」备份（`GUGU6.` 开头，兼容导入旧的 `GUGU2.`/`GUGU3.`/`GUGU4.`/`GUGU5.`）。
 
-> v1.2.0、v1.6.0 已由用户真机验证安装与游玩无问题（2026-12-23 反馈）；**v1.7.0 / v1.8.0 尚未真机验证**，自动化环境做了签名校验（v2+v3）、`aapt2` 校验（versionCode 12 / 1.8.0）、包内 8 个代码/页面文件 md5 核对与 177 个美术文件核对、三档视口截图与全量回归（logic 488、`test-m46` 94、`test-m45` 58、`test-m3` 35、`test-m4` 50、`test-m42` 43、`test-inherit` 9、`test-art` 57、`audit`、`playtest` 108 秒零报错）。装上后如有显示/卡顿/音频问题，把现象告诉我。
+> v1.2.0、v1.6.0 已由用户真机验证安装与游玩无问题（2026-12-23 反馈）；**v1.7.0 / v1.8.0 尚未真机验证**，自动化环境做了签名校验（v2+v3）、`aapt2` 校验（versionCode 12 / 1.8.0）、包内 8 个代码/页面文件 md5 核对与 177 个美术文件核对、三档视口截图与全量回归（logic 491、`test-m46` 101、`test-m45` 58、`test-m3` 35、`test-m4` 50、`test-m42` 43、`test-inherit` 9、`test-art` 57、`audit`、`playtest` 108 秒零报错）。装上后如有显示/卡顿/音频问题，把现象告诉我。
 
 ## 浏览器试玩
 
@@ -105,7 +105,7 @@
 
 ```bash
 cd D:/工作/小游戏/full
-node tests/logic.test.mjs        # 488 条断言
+node tests/logic.test.mjs        # 491 条断言
 HOURS=18 node tests/sim.mjs      # 数值模拟（可加 BAL='{"skillScale":0.8}' 临时覆盖；BURST=0 关闭灯焰爆发；AFFIX=0 关闭关卡词缀）
 node tools/audit.mjs             # 无头全流程回归（重写 tools/audit-*.png）
 node tools/playtest.mjs          # 108 秒实时试玩（约 2 分钟）
@@ -115,7 +115,7 @@ node tools/test-m42.mjs          # M4.2–M4.4 端到端（43 项）
 node tools/test-inherit.mjs      # 强化归部位专项（9 项）
 node tools/test-art.mjs          # M4-Art 美术验收（57 项，截图 art-*.png）
 node tools/test-m45.mjs          # v1.7 端到端（58 项，截图 m45-*.png）
-node tools/test-m46.mjs          # v1.8 端到端（94 项，截图 m46-*.png）
+node tools/test-m46.mjs          # v1.8 端到端（101 项，截图 m46-*.png）
 node tools/build_art.mjs         # 重新生成 assets/art 与桌面图标（需 tools/.tooling 已装 sharp）
 node tools/debug10.mjs 10 0 12   # 关卡切换 / 复活 / 卡关存档自愈诊断
 node tools/make_icons.mjs        # 重新生成各密度应用图标
@@ -132,7 +132,13 @@ bash android/build_apk.sh        # 重新打包 APK（JDK/SDK 来自 D:/andtools
 - 存档 v6：新增 `challenges / chBest / chSlot`，导出码升 `GUGU6.`，`decodeSave` 兼容 `GUGU2–5`；旧 `dungeons` 丢弃、`life.dungeon` 保留；设置页版本 v1.8.0。
 - 平衡：`D.BAL` 未改；荆棘甲由方案 `10%/5%` 实测收敛为 **`4%/2.5%`**（20 种子成对均值 −6.0% / 中位 −4.9%，≤10%）；`tests/sim.mjs` 加词缀运行时与 `AFFIX=0` 开关；`sim-report.txt` 重生成（18h 到 190 关）。
 - 界面适配：`.stage-chip` 限宽 `calc(100% - 122px)` + 规则 / 词缀行省略号；`.speed-btn top 88px` / `.quit-btn top 124px`（≤350px 为 88 / 120）；三档视口（320×568 / 390×844 / 480×854）主线与试炼态无溢出、HUD 两两不重叠。
-- 验证：`tests/logic.test.mjs` 410→488；新增 `tools/test-m46.mjs` 94 项全过（词缀 HUD / 再生 / 迟缓 / 荆棘甲 / 双生分裂与过关、4 类试炼全流程与结算、奖励、次数、GUGU5 迁移与 GUGU6 往返、刷新保留、三档视口、`?art=0`）；`test-m3` 35、`test-m4` 50、`test-m42` 43、`test-m45` 58、`test-inherit` 9、`test-art` 57、`audit` 零报错、`playtest` 108 秒零报错；APK `gugu-expedition-v1.8.0.apk` 约 1.65 MB（versionCode 12，v2/v3 签名，包内 8 个代码/页面文件 md5 与 177 个美术文件核对一致；另有中文名副本）；旧 v1.7.0 APK 已移除。
+- 验证：`tests/logic.test.mjs` 410→491；新增 `tools/test-m46.mjs` 101 项全过（词缀 HUD / 再生 / 迟缓 / 荆棘甲 / 双生分裂与过关、4 类试炼全流程与结算、奖励、次数、GUGU5 迁移与 GUGU6 往返、刷新保留、三档视口、`?art=0`）；`test-m3` 35、`test-m4` 50、`test-m42` 43、`test-m45` 58、`test-inherit` 9、`test-art` 57、`audit` 零报错、`playtest` 108 秒零报错；APK `gugu-expedition-v1.8.0.apk` 约 1.65 MB（versionCode 12，v2/v3 签名，包内 8 个代码/页面文件 md5 与 177 个美术文件核对一致；另有中文名副本）；旧 v1.7.0 APK 已移除。
+- 复查修复（v1.8.0 补丁，同版本号重打包）：
+  - 试炼中屏蔽 `#btnLamp / #btnTen / #btnUpLamp / #btnEnhance / #btnLockEquip / #btnComp / #btnChar`（此前可中途点灯换装回血、改技能/符文/同伴，破坏「不回血」与按入场战力评级）并隐藏引导层；
+  - 主动放弃（`reason:'quit'`）不再发奖：`L.challengeReward(save, key, tier, reason)` 对 quit 返回全 0（此前首领连战瞬间放弃可白拿 D 级金币保底，与结算文案矛盾），放弃也不显示「新纪录！」；`chBest` 仍按方案记 D；
+  - 结算后不串主线：`castSkill / castBurst` 在击杀末只首领触发 `resetAll` 后立即中止（不再吸血回血/套盾/加增益/清零主线技能冷却/加灯焰）；`updateEnemies` 中英雄被击杀结束试炼后同帧旧敌人不再追打主线满血英雄；飞行道具被荆棘甲反伤击杀后不再吸血；
+  - 试炼进行中 `grantOffline` 不再弹离线收益弹窗（金币照常入账并 toast），避免盖住仍在战斗的试炼；
+  - 新增对应单测 3 条与端到端 7 项（logic 491、`test-m46` 101）。
 - 仍未做/后续可选：真机复验 v1.8.0；词缀 / 试炼独立徽章贴图、评级结算动画、试炼日/周排行等体验增强。
 
 **v1.7.0（战斗爆发键 / 2 倍速 / 套装保护 / 构筑预设 3 槽；存档 v5）**
@@ -194,4 +200,5 @@ bash android/build_apk.sh        # 重新打包 APK（JDK/SDK 来自 D:/andtools
 - 美术：核心角色/怪物/BOSS/同伴/装备/技能/符文/场景/品质框/空槽/导航/纸艺弹窗/横幅/VFX/启动页均已正式化；仅角色全序列逐帧动作等体验增强留作后续。
 - v1.7 限制：灯焰爆发为运行时状态（切后台/重启从 0 蓄能）；预设固定 3 槽、名称固定「预设 1/2/3」，快照中已分解的装备（旧 uid）不可恢复、仅提示失效并保留当前部位；2 倍速在奖励/掉落次数相同的前提下只压缩现实时间。
 - v1.8 限制：词缀为确定性轮换（不占存档、不可关闭）；试炼每项每日 2 次、恢复按现实时间（离线也累计，最多 2 次）；首领连战奖励部位在弹窗内选择并落盘 `chSlot`；`restrict` 的限制按本地日期轮换（跨天刷新）；旧 `dungeons` 字段不再读取，仅保留 `life.dungeon` 计数。
+- v1.8 限制：试炼进行中刷新页面/杀进程会直接结束试炼（已扣次数、无奖励、回主线，无断线续战）；`life.dungeon` 按历史口径累计每次结算（含放弃）。
 - iOS 不支持（需 macOS）；BGM 为程序化合成而非音频文件（包体小、零版权，但音色上限取决于振荡器）。

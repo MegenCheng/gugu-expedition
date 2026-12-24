@@ -1052,7 +1052,7 @@
   GG.onChallengeEnd = function (res) {
     var sv = S.save, def = L.challengeDef(res.key);
     if (!def) return;
-    var rw = L.challengeReward(sv, res.key, res.tier);
+    var rw = L.challengeReward(sv, res.key, res.tier, res.reason); /* 放弃(quit)不计奖励 */
     var beforePower = S.power, prevBest = sv.chBest[res.key] || '';
     if (rw.gold) sv.gold += rw.gold;
     if (rw.books) sv.books = (sv.books || 0) + rw.books;
@@ -1075,7 +1075,7 @@
     sv.chBest[res.key] = L.betterTier(prevBest, res.tier);
     sv.life.dungeon++;
     applyStats({ healDelta: true });
-    var newBest = sv.chBest[res.key] !== prevBest;
+    var newBest = sv.chBest[res.key] !== prevBest && res.reason !== 'quit';
     var powerDelta = S.power - beforePower;
     /* 新达成、尚未领取的试炼成就提示 */
     var achTips = [];
@@ -1103,7 +1103,7 @@
     if (rw.books) rwParts.push('技能书 <b>+' + rw.books + '</b>');
     if (rw.ore) rwParts.push('矿石 <b>+' + rw.ore + '</b>');
     if (rw.gear) rwParts.push(gearTxt);
-    var rewardLine = rwParts.length ? rwParts.join('<br>') : '本次未获得奖励（D 级以下）';
+    var rewardLine = rwParts.length ? rwParts.join('<br>') : (res.reason === 'quit' ? '本次未获得奖励（已放弃，次数已消耗）' : '本次未获得奖励（D 级以下）');
     var html = '<div class="ch-result-top">' +
         '<span class="ch-rank big" style="background:' + D.CH_TIER_COLOR[res.tier] + '">' + res.tier + '</span>' +
         '<div><div class="ch-result-name">' + def.name + '<span class="dg-att">最佳 ' + (sv.chBest[res.key] || '–') + '</span></div>' +
@@ -1627,6 +1627,8 @@
       '<span style="font-size:11.5px;color:#b09a88">' + (elapsed > D.OFFLINE_CAP_SEC ? '离线收益最多累计 4 小时；' : '') + '灯油已按离线时间恢复</span>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">收下</button></div>';
     var show = function () { openModal('离线收益', html, function (b) { b.querySelector('#mOk').onclick = closeModal; }); };
+    /* v1.8.0 修正：试炼进行中不弹离线弹窗（否则会盖住仍在战斗的试炼），金币已入账改用 toast 告知 */
+    if (Battle.state && Battle.state.challenge) { showToast('离线收益 +' + fmt(gold) + ' 金币（已入账）', 2000); return; }
     if (isInit) root.setTimeout(show, 380); else show();
   }
 
@@ -1637,7 +1639,7 @@
     { sel: '#btnUpLamp', text: '金币够了就升级神灯：装备等级、史诗概率和灯油上限都会提升。', ok: function () { return S.save.lampLv >= 2; } },
     { sel: '#btnBag', text: '背包里放着没换上的稀有以上装备和换下来的好装备：可锁定、分解或手动穿戴；容量不够还能扩容。', ok: null }
   ];
-  function guideActive() { return S.save.guideStep < GUIDE.length && !modalOpen() && GG.state.save; }
+  function guideActive() { return S.save.guideStep < GUIDE.length && !modalOpen() && !(Battle.state && Battle.state.challenge) && GG.state.save; }
   function positionGuide() {
     var step = GUIDE[S.save.guideStep];
     if (!step) return;
@@ -1751,12 +1753,13 @@
 
   /* ================= 事件绑定 ================= */
   function bindEvents() {
-    $('btnLamp').addEventListener('click', function () { A.unlock(); doPull(1); });
-    $('btnTen').addEventListener('click', function () { A.unlock(); doPull(10); });
-    $('btnUpLamp').addEventListener('click', doUpLamp);
-    $('btnEnhance').addEventListener('click', doEnhance);
-    $('btnComp').addEventListener('click', openCompModal);
-    $('btnChar').addEventListener('click', openCharModal);
+    /* v1.8.0：试炼进行中同时屏蔽点灯 / 强化 / 神灯 / 同伴 / 人物面板 / 锁定（否则可中途换装回血、改技能符文，破坏不回血与评级口径） */
+    $('btnLamp').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; doPull(1); });
+    $('btnTen').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; doPull(10); });
+    $('btnUpLamp').addEventListener('click', function () { if (challengeBusy()) return; doUpLamp(); });
+    $('btnEnhance').addEventListener('click', function () { if (challengeBusy()) return; doEnhance(); });
+    $('btnComp').addEventListener('click', function () { if (challengeBusy()) return; openCompModal(); });
+    $('btnChar').addEventListener('click', function () { if (challengeBusy()) return; openCharModal(); });
     $('btnDungeon').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openChallengeModal(); });
     $('btnMine').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openMineModal(''); });
     $('btnManor').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openManorModal(''); });
@@ -1767,7 +1770,7 @@
     var afRow = $('stageAffix'), scRow = $('chScore');
     if (afRow) afRow.addEventListener('click', function () { if (this._desc) showToast(this._desc, 2400); });
     if (scRow) scRow.addEventListener('click', function () { showToast('限时爆发：60 秒内对训练桩打出尽可能高的伤害，按伤害与入场战力评级', 2400); });
-    $('btnLockEquip').addEventListener('click', doToggleEquipLock);
+    $('btnLockEquip').addEventListener('click', function () { if (challengeBusy()) return; doToggleEquipLock(); });
     $('modal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
     root.addEventListener('pointerdown', function () { A.unlock(); }, { passive: true });
     $('btnEvolve').addEventListener('click', function () { if (challengeBusy()) return; openEvolveModal(); });

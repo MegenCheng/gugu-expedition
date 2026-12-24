@@ -22,7 +22,7 @@
     │   └── art.js                # 美术资源清单/预加载/映射（加载失败或 ?art=0 回退矢量）
     ├── assets/art/               # 正式美术资产（WebP）：英雄/头像/小怪/BOSS/同伴/装备/技能/符文/场景/品质框/空槽/导航/横幅/VFX/启动页/Logo（约 1.48 MB）
     ├── tests/
-    │   ├── logic.test.mjs        # 488 条逻辑单测（node 直接跑）
+    │   ├── logic.test.mjs        # 491 条逻辑单测（node 直接跑）
     │   ├── sim.mjs               # 18 小时数值模拟器（多技能/符文/套装/同伴/灯焰爆发/关卡词缀）
     │   └── sim-report.txt        # 定稿参数下的模拟报告
     ├── tools/
@@ -57,13 +57,13 @@ python -m http.server 8000 -d full
 
 ```bash
 cd full
-node tests/logic.test.mjs        # 488 条逻辑单测
+node tests/logic.test.mjs        # 491 条逻辑单测
 node tests/sim.mjs                # 18h 数值模拟（HOURS=18 node tests/sim.mjs；BURST=0 关闭爆发；AFFIX=0 关闭词缀）
 node tools/audit.mjs              # 无头全流程回归（需本机 Chrome）
 node tools/test-m4.mjs            # M4 端到端
 node tools/test-m42.mjs           # M4.2 端到端
 node tools/test-m45.mjs           # v1.7 端到端（58 项）
-node tools/test-m46.mjs           # v1.8 端到端（94 项）
+node tools/test-m46.mjs           # v1.8 端到端（101 项）
 node tools/test-m3.mjs            # M3 端到端（35 项）
 node tools/test-inherit.mjs       # 强化归部位
 node tools/playtest.mjs           # 108 秒实时试玩

@@ -429,10 +429,11 @@
     return ia >= ib ? (a || '') : (b || '');
   }
   /* 奖励：{ gold, books, ore, gear }（gear 为装备件数，由界面走 resolveDrop 发放；D 级保底见方案 §5.5） */
-  function challengeReward(save, key, tier) {
+  function challengeReward(save, key, tier, reason) {
     var out = { gold: 0, books: 0, ore: 0, gear: 0 };
     var def = D.CHALLENGE_BY_KEY[key];
     if (!def || !D.CH_TIER_MULT.hasOwnProperty(tier)) return out;
+    if (reason === 'quit') return out; /* v1.8.0 修正：主动放弃不计奖励（不发 D 级 bossrush 金币保底） */
     var mul = D.CH_TIER_MULT[tier], stage = Math.max(1, Math.floor((save && save.stage) || 1));
     var g = Math.round(stageClearGold(stage) * 8 * mul);
     if (def.mode === 'dps') {

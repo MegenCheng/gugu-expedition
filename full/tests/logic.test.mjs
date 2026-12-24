@@ -1232,6 +1232,10 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   const s1 = L.newSave(1000); s1.stage = 100;
   ok(L.challengeReward(s1, 'dps', 'S').books === 6 && L.challengeReward(s1, 'survive', 'S').ore === 80 && L.challengeReward(s1, 'restrict', 'S').books === 3 && L.challengeReward(s1, 'restrict', 'S').ore === 65, 'stage100 rewards');
   ok(L.challengeReward(s, 'nope', 'S').books === 0 && L.challengeReward(s, 'dps', 'X').books === 0, 'unknown reward safe');
+  /* v1.8.0 修正：主动放弃（reason='quit'）一律不计奖励，含 bossrush 的 D 级金币保底 */
+  ok(D.CHALLENGES.every(c => L.challengeReward(s, c.key, 'S', 'quit').gold === 0 && L.challengeReward(s, c.key, 'S', 'quit').books === 0 && L.challengeReward(s, c.key, 'S', 'quit').ore === 0 && L.challengeReward(s, c.key, 'S', 'quit').gear === 0), 'quit gives zero reward on every trial even S');
+  ok(L.challengeReward(s, 'bossrush', 'D', 'quit').gold === 0 && L.challengeReward(s, 'bossrush', 'D', 'time').gold === rBd.gold, 'bossrush quit no gold but timeout D still floor 1x');
+  ok(L.challengeReward(s, 'bossrush', 'S', 'kill').gold === rB.gold && L.challengeReward(s, 'bossrush', 'S', 'kill').gear === 4, 'kill reward unchanged');
 }
 
 // 43) rollDrop 指定部位

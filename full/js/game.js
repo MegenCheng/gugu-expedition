@@ -464,6 +464,7 @@
 
   function castSkill(sk) {
     if (B.challenge && B.challenge.restriction === 'noskill') return false; /* v1.8 限制试炼：禁技 */
+    var g0 = gen; /* v1.8.0 修正：结算中试炼结束会 resetAll，之后不再把吸血/护盾/增益/能量写到主线 */
     var st = stats(), h = B.hero, i;
     var targets = [];
     if (sk.target === 'self') {
@@ -520,6 +521,8 @@
       if (sk.execute && e.hp / e.maxHp < sk.execute) { mult *= 1.4; executed = true; }
       var dmg = atkNow * mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : 1);
       total += damageEnemy(e, dmg, crit, 'skill');
+      if (gen !== g0) return false; /* 本击结束试炼：交还主线，不再执行后续结算 */
+      if (B.phase !== 'fight') return true; /* 英雄被反伤击杀：不再吸血/套盾/加增益 */
     }
     if (executed) addNum(h.x, V.groundY - 114 * V.scale, '斩杀！', '#ff6a5e', 13, false);
     /* 灼烧：刷新不叠加（每 0.5 秒结算一次，总量约 atk × ratio / 秒） */
@@ -582,6 +585,7 @@
     if (!Array.isArray(h.skillTimers)) h.skillTimers = [0.7, 1.3, 1.9];
     var targets = aliveList();
     if (!targets.length) return false;
+    var g0 = gen; /* v1.8.0 修正：击杀最后一只结束试炼后不再改动主线状态 */
     var bf = liveBuff();
     var atkNow = st.atk * (1 + (bf ? bf.atk : 0));
     var critChance = Math.min(0.95, st.crit + (bf && bf.crit ? bf.crit : 0));
@@ -599,6 +603,8 @@
       var crit = Math.random() < critChance;
       var dmg = atkNow * D.BURST.mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : 1);
       total += damageEnemy(e, dmg, crit, 'burst');
+      if (gen !== g0) { burstGuard = false; return true; } /* 本击结束试炼：不重置主线技能冷却/不回血 */
+      if (B.phase !== 'fight') { burstGuard = false; return true; } /* 被反伤击杀：停止后续爆发结算 */
       if (B.fx.length < 44) B.fx.push({ kind: 'burst', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.42, color: '#ffcf5a' });
     }
     burstGuard = false;
@@ -643,7 +649,7 @@
 
   var listBuf = [];
   function updateEnemies(dt) {
-    var h = B.hero;
+    var h = B.hero, g0 = gen;
     listBuf.length = 0;
     for (var i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) listBuf.push(B.enemies[i]);
     listBuf.sort(function (a, b) { return a.x - b.x; });
@@ -668,6 +674,8 @@
         if (e.timer <= 0) {
           e.state = 'cool'; e.timer = (e.isBoss ? 1.5 : 1.2) * (e.enraged ? 0.8 : 1) * (e.atkGap || 1); e.lunge = 0.22;
           hurtHero(e.atk, e);
+          /* v1.8.0 修正：英雄阵亡可能直接结束试炼并 resetAll；剩余旧敌人不得再打到主线英雄 */
+          if (gen !== g0 || B.phase !== 'fight') return;
         }
       } else {
         e.timer -= dt;
@@ -839,6 +847,7 @@
         puff(tx, ty, s.crit ? '#ffd24a' : '#fff4d6', s.crit ? 6 : 3);
         var dealt = damageEnemy(t, s.dmg, s.crit, 'hit');
         if (gen !== g0) return;
+        if (B.phase !== 'fight') return; /* v1.8.0 修正：被荆棘甲反伤击杀后不再吸血/继续命中 */
         var stNow = stats();
         var bfHit = liveBuff();
         var lsNow = stNow.lifesteal + (bfHit ? bfHit.lifesteal : 0);
