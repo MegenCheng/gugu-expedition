@@ -645,7 +645,7 @@ await click('#modalBody #mOk'); await sleep(200);
 await click('#btnSettings'); await sleep(350);
 const exp = await js(`(function(){ var v = document.getElementById('expArea').value; var note = (document.querySelector('.set-note')||{}).textContent || ''; var ph = (document.getElementById('impArea')||{}).placeholder || ''; return { prefix: v.slice(0, 6), len: v.length, note: note, ph: ph }; })()`);
 ok(exp.prefix === 'GUGU6.' && exp.len > 100, '导出存档码以 GUGU6. 开头', exp);
-ok(exp.note.indexOf('v1.8.0') >= 0 && exp.ph.indexOf('GUGU6.') >= 0 && exp.ph.indexOf('GUGU5.') >= 0, '设置页版本 v1.8.0、导入提示 GUGU6（兼容 GUGU5）', exp);
+ok(exp.note.indexOf('v1.9.0') >= 0 && exp.ph.indexOf('GUGU6.') >= 0 && exp.ph.indexOf('GUGU5.') >= 0, '设置页版本 v1.9.0、导入提示 GUGU6（兼容 GUGU5）', exp);
 await shot('m46-13-settings.png');
 /* 6.2 导入 GUGU5 旧档（含旧 dungeons 字段）：新字段默认、life.dungeon 保留、dungeons 丢弃 */
 const old5 = L.newSave(Date.now());

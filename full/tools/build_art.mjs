@@ -19,8 +19,30 @@ const req = createRequire(path.join(__dirname, '.tooling/package.json'));
 const sharp = req('sharp');
 
 function ensure(dir) { fs.mkdirSync(dir, { recursive: true }); }
+/* v1.9：56 张主体资产已由 AI 重绘（art_gen/processed → tools/build_art_ai.mjs 输出）；
+   重跑本旧矢量构建时不再覆盖这些文件（其余 121 张矢量资产仍照常生成）。 */
+const AI_OUT = new Set([
+  ...['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor'].map(k => 'bg/' + k + '.webp'),
+  ...['slimeking', 'sporeshroom', 'scorpion', 'frostyeti', 'nightmushroom', 'towerguard'].map(k => 'boss/boss_' + k + '.webp'),
+  ...['novice', 'warrior', 'berserker', 'paladin', 'mage', 'elementalist', 'arcanist', 'archer', 'ranger', 'demonhunter']
+    .flatMap(k => ['hero/hero_' + k + '.webp', 'hero/hero_' + k + '_attack.webp', 'avatar/avatar_' + k + '.webp']),
+  ...['slime_green', 'slime_blue', 'slime_purple', 'bat', 'ghost', 'beetle'].map(k => 'enemy/' + k + '.webp'),
+  ...['miner', 'sprite', 'fox', 'turtle', 'thunderbird', 'star', 'oreling', 'gardener'].map(k => 'pet/pet_' + k + '.webp'),
+]);
+/* v1.9：56 张主体资产已由 AI 重绘（art_gen/processed → tools/build_art_ai.mjs 输出）；
+   重跑本旧矢量构建时不再覆盖这些文件（其余 121 张矢量资产仍照常生成）。 */
+const AI_OUT = new Set([
+  ...['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor'].map(k => 'bg/' + k + '.webp'),
+  ...['slimeking', 'sporeshroom', 'scorpion', 'frostyeti', 'nightmushroom', 'towerguard'].map(k => 'boss/boss_' + k + '.webp'),
+  ...['novice', 'warrior', 'berserker', 'paladin', 'mage', 'elementalist', 'arcanist', 'archer', 'ranger', 'demonhunter']
+    .flatMap(k => ['hero/hero_' + k + '.webp', 'hero/hero_' + k + '_attack.webp', 'avatar/avatar_' + k + '.webp']),
+  ...['slime_green', 'slime_blue', 'slime_purple', 'bat', 'ghost', 'beetle'].map(k => 'enemy/' + k + '.webp'),
+  ...['miner', 'sprite', 'fox', 'turtle', 'thunderbird', 'star', 'oreling', 'gardener'].map(k => 'pet/pet_' + k + '.webp'),
+]);
 async function toWebp(svgStr, file, w, h, quality, fit) {
   ensure(path.dirname(file));
+  if (AI_OUT.has(path.relative(OUT, file).replace(/\\/g, '/'))) return;
+  if (AI_OUT.has(path.relative(OUT, file).replace(/\\/g, '/'))) return;
   await sharp(Buffer.from(svgStr)).resize(w, h, { fit: fit || 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .webp({ quality: quality || 90, alphaQuality: 100, smartSubsample: true }).toFile(file);
 }

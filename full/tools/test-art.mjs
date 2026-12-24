@@ -46,6 +46,44 @@ const ART = path.join(DIR, 'assets/art');
 const sizeKB = Math.round(dirSize(ART) / 1024);
 ok(sizeKB <= 5500, 'assets/art 总体积 ≤ 5.5MB（实际 ' + sizeKB + ' KB）', sizeKB);
 const manifest = JSON.parse(readFileSync(path.join(ART, 'manifest.json'), 'utf8'));
+/* v1.9：AI 重绘的 56 张主体资产规格（尺寸/透明角/非空） */
+{
+  const { createRequire } = await import('node:module');
+  const sharp = createRequire(import.meta.url)(path.join(DIR, 'tools/.tooling/node_modules/sharp'));
+  async function specOk(dir, names, W, H, alpha) {
+    for (const k of names) {
+      const p = path.join(ART, dir, k + '.webp');
+      if (!existsSync(p)) return false;
+      const m = await sharp(p).metadata();
+      if (m.width !== W || m.height !== H) return { k, w: m.width, h: m.height };
+      if (alpha) {
+        const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        const d = b.data, w = b.info.width, h = b.info.height;
+        const cs = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => d[(y * w + x) * 4 + 3]);
+        if (cs.some(a => a > 8)) return { k, corner: cs };
+        let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 16) n++;
+        if (n / (w * h) < 0.08) return { k, cover: n / (w * h) };
+      }
+    }
+    return true;
+  }
+  const sp = [
+    ['bg', manifest.scenes, 1024, 768, false],
+    ['boss', manifest.bosses.map(k => k.replace(/^boss_/, 'boss_')), 320, 340, true],
+    ['hero', manifest.heroes.concat(manifest.heroAttacks), 420, 300, true],
+    ['avatar', manifest.avatars.map(k => k.replace(/^avatar_/, 'avatar_')), 160, 160, true],
+    ['enemy', manifest.enemies, 240, 240, true],
+    ['pet', manifest.pets.map(k => 'pet_' + k), 160, 150, true],
+  ];
+  let allOk = true, bad = [];
+  for (const [d, names, W, H, a] of sp) {
+    // 文件名：hero/hero_<k>；boss/boss_<k>；avatar/avatar_<k>；pet/pet_<k>；enemy/<k>；bg/<k>
+    const fileNames = names.map(k => k);
+    const r = await specOk(d, fileNames, W, H, a);
+    ok(r === true, 'AI 主体 ' + d + ' ' + names.length + ' 张规格 ' + W + '×' + H + (a ? '（透明角+内容非空）' : ''), r === true ? undefined : r);
+  }
+}
+
 ok(manifest.heroes.length === 10, '10 个英雄资产');
 ok(manifest.avatars.length === 10, '10 个头像资产');
 ok(manifest.enemies.length === 6, '6 个小怪资产');

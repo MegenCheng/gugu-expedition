@@ -19,8 +19,8 @@ if command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
 else
   WORK="/c/Users/cheng/AppData/Local/Temp/gugu_android_build"
 fi
-VER_NAME="1.8.0"
-VER_CODE="12"
+VER_NAME="1.9.0"
+VER_CODE="13"
 APK_NAME="gugu-expedition-v${VER_NAME}.apk"
 KS="$AND/gugu-release.keystore"
 KS_PASS="gugugugu2026"
@@ -77,5 +77,5 @@ echo "== 7/7 apksigner 签名并校验"
 "$BT/aapt2.exe" dump badging "$WORK/signed.apk" | grep -E "^package|^sdkVersion|^targetSdkVersion|^application-label|^launchable-activity" || true
 cp "$WORK/signed.apk" "$OUT/$APK_NAME"
 cp "$OUT/$APK_NAME" "$OUT/菇菇远征-v${VER_NAME}.apk"
-rm -f "$OUT"/gugu-expedition-v1.7.0.apk "$OUT"/菇菇远征-v1.7.0.apk
+rm -f "$OUT"/gugu-expedition-v1.8.0.apk "$OUT"/菇菇远征-v1.8.0.apk
 ls -la "$OUT/$APK_NAME" "$OUT/菇菇远征-v${VER_NAME}.apk"

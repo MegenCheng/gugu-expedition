@@ -2,7 +2,7 @@
 
 离线单机放置 RPG（原创同玩法作品），竖版自动战斗 + 点灯开装备 + 多技能构筑 + 背包与强化 + 关卡词缀 / 副本试炼 / 矿山 / 庄园 / 成就，Android 端用 WebView 壳打包，纯静态无依赖、断网可玩。
 
-> 当前版本：**v1.8.0**（versionCode 12，Android 7.0+，APK 约 1.65 MB）。v1.2.0、v1.6.0 已通过真机验证，v1.7.0 / v1.8.0 待真机复验。
+> 当前版本：**v1.9.0**（versionCode 13，Android 7.0+，APK 约 2.49 MB；场景/BOSS/英雄/小怪/同伴等 56 张主体美术为 AI 同风格重绘）。v1.2.0、v1.6.0 已通过真机验证，v1.7.0–v1.9.0 待真机复验。
 
 ## 目录结构
 
@@ -10,7 +10,7 @@
 .
 ├── 完整单机版开发计划.md        # 完整版的系统设计、数值、里程碑
 ├── mvp/                          # 最早的可玩原型（4 部位装备 + 点灯，已归档）
-└── full/                         # 当前主线工程（v1.8.0）
+└── full/                         # 当前主线工程（v1.9.0）
     ├── index.html                # 页面骨架
     ├── style.css                 # 界面样式
     ├── js/
@@ -31,6 +31,7 @@
     │   ├── test-m42.mjs          # M4.2 符文/套装/同伴/扩容/BGM 端到端测试
     │   ├── test-m45.mjs          # v1.7 灯焰爆发/2 倍速/套装保护/构筑预设端到端测试
     │   ├── test-m46.mjs          # v1.8 词缀/首领机制/试炼端到端测试
+    │   ├── build_art_ai.mjs      # v1.9 AI 主体构建（art_gen 原图 → assets/art 56 张）
     │   ├── test-m3.mjs           # M3 试炼/矿山/庄园/成就端到端测试
     │   ├── test-inherit.mjs      # 强化归部位专项测试
     │   ├── playtest.mjs          # 108 秒实时试玩
@@ -38,7 +39,7 @@
     │   ├── make_icons.mjs        # 生成各密度桌面图标
     │   ├── test-art.mjs          # 美术验收（资产完整性/预加载/图标映射/?art=0 回退）
     │   ├── build_art.mjs         # 美术总构建（SVG → WebP + 桌面图标）
-    │   └── art_lib.mjs / art_icons.mjs / art_scenes.mjs  # 原创矢量美术源生成器
+    │   └── art_lib.mjs / art_icons.mjs / art_scenes.mjs  # 原创矢量美术源生成器（其余 121 张）
     ├── android/                  # Android WebView 壳工程（aapt2+javac+d8+zipalign+apksigner 手动管线）
     └── release/                  # 签名 APK 产出目录（不纳入版本库）
 ```
@@ -64,10 +65,11 @@ node tools/test-m4.mjs            # M4 端到端
 node tools/test-m42.mjs           # M4.2 端到端
 node tools/test-m45.mjs           # v1.7 端到端（58 项）
 node tools/test-m46.mjs           # v1.8 端到端（101 项）
+node tools/build_art_ai.mjs       # 从本地 art_gen/ 重新导出 56 张 AI 主体（源图不入库）
 node tools/test-m3.mjs            # M3 端到端（35 项）
 node tools/test-inherit.mjs       # 强化归部位
 node tools/playtest.mjs           # 108 秒实时试玩
-node tools/test-art.mjs           # M4-Art 美术验收（57 项）
+node tools/test-art.mjs           # M4-Art 美术验收（63 项）
 ```
 
 重新生成美术资产（可选，需要构建期依赖 sharp）：
@@ -110,10 +112,12 @@ bash android/build_apk.sh
 - `full/M4-Art_美术完善方案.md`：美术去占位化方案与 v1.5.0/v1.6.0 实施结果
 - `full/M4.5_v1.7_战斗操作与构筑预设方案.md`：v1.7 方案与实施结果（灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设 / 存档 v5）
 - `full/M4.6_v1.8_关卡词缀与副本试炼方案.md`：v1.8 方案与 §15 实施结果（词缀 / 首领机制 / 4 类试炼 / 存档 v6）
-- `full/M4.7_AI美术全量重绘方案.md`：v1.9 预案（未实施）—— AI 同风格重绘全部 177 个美术资产的工作量评估、管线、预算与验收
+- `full/M4.7_AI美术全量重绘方案.md`：v1.9 方案与实施结果（B 主体 56 张已落地，P3 图标 / P4 VFX 未做）
+- `full/AI美术生成记录_v1.9.md`：56 张 AI 主体的提示词、设定要点、后处理与体积记录
 
 ## 版本
 
+- v1.9.0：AI 同风格重绘主体 56 张（场景 6 / BOSS 6 / 英雄 10 立绘+挥击+头像 / 小怪 6 / 同伴 8；只改美术，存档仍 v6）；assets/art 2.29 MB；APK 约 2.49 MB（versionCode 13）
 - v1.8.0：关卡词缀（6 种 + 首领词缀）、首领机制（双生半血分裂）、副本试炼 4 类（限时爆发 / 生存 / 首领连战 / 限制试炼，S–D 评级与奖励）；存档 v6 / `GUGU6.` 兼容 `GUGU2–5`；APK 约 1.65 MB（versionCode 12）
 - v1.7.0：战斗与构筑体验（灯焰爆发键、2 倍速、套装保护、3 槽构筑预设；存档 v5 / `GUGU5.` 兼容旧码；APK 约 1.72 MB）
 - v1.6.0：M4-Art 完整美术（补全品质框 6 / 空槽剪影 6 / 导航图标 5 / 9-slice 纸艺弹窗面板 / 3 张横幅 / 12 组 VFX 序列帧 / 启动页与进度条 / 英雄挥击姿态 10 张；APK 约 1.7 MB）
