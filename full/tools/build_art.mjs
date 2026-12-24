@@ -19,8 +19,8 @@ const req = createRequire(path.join(__dirname, '.tooling/package.json'));
 const sharp = req('sharp');
 
 function ensure(dir) { fs.mkdirSync(dir, { recursive: true }); }
-/* v1.9：56 张主体资产已由 AI 重绘（art_gen/processed → tools/build_art_ai.mjs 输出）；
-   重跑本旧矢量构建时不再覆盖这些文件（其余 121 张矢量资产仍照常生成）。 */
+/* v1.9：152 张资产已由 AI 重绘（主体 56 + 图标/UI/品牌 96；art_gen → tools/build_art_ai.mjs 输出）；
+   重跑本旧矢量构建时不再覆盖这些文件（仅品质框 6 / 空槽剪影 6 / VFX 12 组帧条仍由本脚本生成）。 */
 const AI_OUT = new Set([
   ...['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor'].map(k => 'bg/' + k + '.webp'),
   ...['slimeking', 'sporeshroom', 'scorpion', 'frostyeti', 'nightmushroom', 'towerguard'].map(k => 'boss/boss_' + k + '.webp'),
@@ -28,26 +28,23 @@ const AI_OUT = new Set([
     .flatMap(k => ['hero/hero_' + k + '.webp', 'hero/hero_' + k + '_attack.webp', 'avatar/avatar_' + k + '.webp']),
   ...['slime_green', 'slime_blue', 'slime_purple', 'bat', 'ghost', 'beetle'].map(k => 'enemy/' + k + '.webp'),
   ...['miner', 'sprite', 'fox', 'turtle', 'thunderbird', 'star', 'oreling', 'gardener'].map(k => 'pet/pet_' + k + '.webp'),
-]);
-/* v1.9：56 张主体资产已由 AI 重绘（art_gen/processed → tools/build_art_ai.mjs 输出）；
-   重跑本旧矢量构建时不再覆盖这些文件（其余 121 张矢量资产仍照常生成）。 */
-const AI_OUT = new Set([
-  ...['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor'].map(k => 'bg/' + k + '.webp'),
-  ...['slimeking', 'sporeshroom', 'scorpion', 'frostyeti', 'nightmushroom', 'towerguard'].map(k => 'boss/boss_' + k + '.webp'),
-  ...['novice', 'warrior', 'berserker', 'paladin', 'mage', 'elementalist', 'arcanist', 'archer', 'ranger', 'demonhunter']
-    .flatMap(k => ['hero/hero_' + k + '.webp', 'hero/hero_' + k + '_attack.webp', 'avatar/avatar_' + k + '.webp']),
-  ...['slime_green', 'slime_blue', 'slime_purple', 'bat', 'ghost', 'beetle'].map(k => 'enemy/' + k + '.webp'),
-  ...['miner', 'sprite', 'fox', 'turtle', 'thunderbird', 'star', 'oreling', 'gardener'].map(k => 'pet/pet_' + k + '.webp'),
+  /* P3：图标 84 + 导航 5 + 横幅 3 + 纸纹面板 + 品牌 3 */
+  ...['t1', 't2', 't3', 't4', 'gugu', 'fire', 'thorn'].flatMap(st => ['weapon', 'helmet', 'armor', 'boots', 'necklace', 'ring'].map(sl => 'equip/equip_' + st + '_' + sl + '.webp')),
+  ...['smash', 'whirl', 'warcry', 'bloodwhirl', 'bloodrage', 'holyshock', 'holyshield', 'meteor', 'iceshield', 'firestorm', 'pyroblast', 'void', 'arcane', 'arrowrain', 'windstep', 'explode', 'armorpierce', 'pierce', 'huntmark', 'shieldbash', 'earthsplit', 'holysmite', 'fireball', 'lavaburst', 'arcanemissiles', 'poisonarrow', 'snipe', 'dragonbane', 'firstaid', 'fighting'].map(k => 'skill/skill_' + k + '.webp'),
+  ...['keen', 'tough', 'greed', 'lethal', 'focus', 'amplify', 'bulwark', 'regen', 'thorns', 'execute', 'wick', 'hunter'].map(k => 'rune/rune_' + k + '.webp'),
+  ...['dungeon', 'mine', 'manor', 'ach', 'bag'].map(k => 'ui/nav_' + k + '.webp'),
+  ...['dungeon', 'mine', 'manor'].map(k => 'ui/banner_' + k + '.webp'),
+  'ui/panel.webp', 'brand/app_icon_512.png', 'brand/logo.webp', 'brand/splash.webp',
 ]);
 async function toWebp(svgStr, file, w, h, quality, fit) {
   ensure(path.dirname(file));
-  if (AI_OUT.has(path.relative(OUT, file).replace(/\\/g, '/'))) return;
   if (AI_OUT.has(path.relative(OUT, file).replace(/\\/g, '/'))) return;
   await sharp(Buffer.from(svgStr)).resize(w, h, { fit: fit || 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .webp({ quality: quality || 90, alphaQuality: 100, smartSubsample: true }).toFile(file);
 }
 async function toPng(svgStr, file, w, h, fit) {
   ensure(path.dirname(file));
+  if (AI_OUT.has(path.relative(OUT, file).replace(/\\/g, '/'))) return;
   await sharp(Buffer.from(svgStr)).resize(w, h, { fit: fit || 'fill', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toFile(file);
 }
 
@@ -66,7 +63,9 @@ for (const key of Object.keys(HERO_CFG)) {
   /* 头像：裁切头部区域（原 320×400 的 x:64..256, y:36..228） */
   const full = await sharp(Buffer.from(svgStr)).resize(560, 400).png().toBuffer();
   const crop = await sharp(full).extract({ left: 160, top: 18, width: 200, height: 200 }).resize(160, 160).png().toBuffer();
-  await sharp(crop).webp({ quality: 92, alphaQuality: 100 }).toFile(path.join(OUT, 'avatar', `avatar_${key}.webp`));
+  if (!AI_OUT.has('avatar/avatar_' + key + '.webp')) {
+    await sharp(crop).webp({ quality: 92, alphaQuality: 100 }).toFile(path.join(OUT, 'avatar', `avatar_${key}.webp`));
+  }
   manifest.avatars.push(`avatar_${key}`);
 }
 
@@ -124,7 +123,8 @@ const densities = [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], [
 for (const [name, size] of densities) {
   const out = path.join(ROOT, 'android/res', `mipmap-${name}`, 'ic_launcher.png');
   ensure(path.dirname(out));
-  await sharp(Buffer.from(appSvg)).resize(size, size).png().toFile(out);
+  /* 桌面图标跟随 brand/app_icon_512.png（v1.9 起为 AI 重绘版；旧矢量构建不再覆盖） */
+  await sharp(path.join(OUT, 'brand/app_icon_512.png')).resize(size, size).png().toFile(out);
 }
 await toWebp(logoSvg(), path.join(OUT, 'brand/logo.webp'), 640, 240, 92);
 await toWebp(splashSvg(), path.join(OUT, 'brand/splash.webp'), 720, 1280, 84);

@@ -84,6 +84,178 @@ const manifest = JSON.parse(readFileSync(path.join(ART, 'manifest.json'), 'utf8'
   }
 }
 
+/* v1.9 P3：AI 图标 84 + 导航 5 + 横幅 3 + 面板 + 品牌 3 规格 */
+{
+  const { createRequire } = await import('node:module');
+  const sharp = createRequire(import.meta.url)(path.join(DIR, 'tools/.tooling/node_modules/sharp'));
+  async function tileOk(dir, names, W, coverMin) {
+    for (const k of names) {
+      const p = path.join(ART, dir, k + '.webp');
+      if (!existsSync(p)) return { k, missing: true };
+      const m = await sharp(p).metadata();
+      if (m.width !== W || m.height !== W) return { k, w: m.width, h: m.height };
+      const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const cs = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => d[(y * w + x) * 4 + 3]);
+      if (cs.some(a => a > 8)) return { k, corner: cs };
+      let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 16) n++;
+      if (n / (w * h) < coverMin) return { k, cover: n / (w * h) };
+    }
+    return true;
+  }
+  const r1 = await tileOk('equip', manifest.equips, 128, 0.9);
+  ok(r1 === true, 'AI 装备图标 42 张 128×128（四角透明 + 满版圆角徽章）', r1 === true ? undefined : r1);
+  const r2 = await tileOk('skill', manifest.skills, 128, 0.9);
+  ok(r2 === true, 'AI 技能图标 30 张 128×128（四角透明 + 满版圆角徽章）', r2 === true ? undefined : r2);
+  const r3 = await tileOk('rune', manifest.runes, 128, 0.9);
+  ok(r3 === true, 'AI 符文图标 12 张 128×128（四角透明 + 满版圆角徽章）', r3 === true ? undefined : r3);
+  const r4 = await tileOk('ui', manifest.nav, 96, 0.88);
+  ok(r4 === true, 'AI 导航图标 5 张 96×96（四角透明 + 满版圆角徽章）', r4 === true ? undefined : r4);
+
+  /* 横幅 3 张：720×240、无透明通道（不透明满版） */
+  let badB = [];
+  for (const k of manifest.banners) {
+    const p = path.join(ART, 'ui', k + '.webp');
+    if (!existsSync(p)) { badB.push(k + ' missing'); continue; }
+    const m = await sharp(p).metadata();
+    if (m.width !== 720 || m.height !== 240 || m.hasAlpha) badB.push(k + ' ' + m.width + 'x' + m.height + ' a=' + m.hasAlpha);
+  }
+  ok(badB.length === 0, 'AI 横幅 3 张 720×240 不透明', badB);
+
+  /* 纸艺面板 192×192：四角透明、中心不透明（9-slice border-image 48 fill） */
+  {
+    const p = path.join(ART, 'ui/panel.webp');
+    let rp = true;
+    if (!existsSync(p)) rp = { missing: true };
+    else {
+      const m = await sharp(p).metadata();
+      const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      const c0 = Math.max(at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1));
+      const ctr = at(Math.floor(w / 2), Math.floor(h / 2));
+      if (m.width !== 192 || m.height !== 192 || c0 > 8 || ctr < 250) rp = { w: m.width, h: m.height, c0, ctr };
+    }
+    ok(rp === true, 'AI 纸纹面板 192×192（四角透明 + 中心不透明）', rp === true ? undefined : rp);
+  }
+
+  /* 品牌 3 件：应用图标 512 圆角 PNG、Logo 640×240 透明底、启动页 720×1280 不透明 */
+  {
+    const bad = [];
+    const pa = path.join(ART, 'brand/app_icon_512.png');
+    if (!existsSync(pa)) bad.push('app_icon missing');
+    else {
+      const m = await sharp(pa).metadata();
+      const b = await sharp(pa).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      if (m.width !== 512 || m.height !== 512 || at(0, 0) > 8 || at(256, 256) < 250) bad.push('app_icon ' + m.width + 'x' + m.height + ' a00=' + at(0, 0) + ' c=' + at(256, 256));
+    }
+    const pl = path.join(ART, 'brand/logo.webp');
+    if (!existsSync(pl)) bad.push('logo missing');
+    else {
+      const m = await sharp(pl).metadata();
+      const b = await sharp(pl).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      if (m.width !== 640 || m.height !== 240 || at(0, 0) > 8 || at(120, 120) < 200) bad.push('logo ' + m.width + 'x' + m.height + ' a00=' + at(0, 0) + ' em=' + at(120, 120));
+    }
+    const ps = path.join(ART, 'brand/splash.webp');
+    if (!existsSync(ps)) bad.push('splash missing');
+    else {
+      const m = await sharp(ps).metadata();
+      if (m.width !== 720 || m.height !== 1280 || m.hasAlpha) bad.push('splash ' + m.width + 'x' + m.height + ' a=' + m.hasAlpha);
+    }
+    ok(bad.length === 0, 'AI 品牌：应用图标 512 圆角 / Logo 640×240 透明底 / 启动页 720×1280 不透明', bad);
+  }
+}
+
+/* v1.9 P3：AI 图标 84 + 导航 5 + 横幅 3 + 面板 + 品牌 3 规格 */
+{
+  const { createRequire } = await import('node:module');
+  const sharp = createRequire(import.meta.url)(path.join(DIR, 'tools/.tooling/node_modules/sharp'));
+  async function tileOk(dir, names, W, coverMin) {
+    for (const k of names) {
+      const p = path.join(ART, dir, k + '.webp');
+      if (!existsSync(p)) return { k, missing: true };
+      const m = await sharp(p).metadata();
+      if (m.width !== W || m.height !== W) return { k, w: m.width, h: m.height };
+      const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const cs = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => d[(y * w + x) * 4 + 3]);
+      if (cs.some(a => a > 8)) return { k, corner: cs };
+      let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 16) n++;
+      if (n / (w * h) < coverMin) return { k, cover: n / (w * h) };
+    }
+    return true;
+  }
+  const r1 = await tileOk('equip', manifest.equips, 128, 0.9);
+  ok(r1 === true, 'AI 装备图标 42 张 128×128（四角透明 + 满版圆角徽章）', r1 === true ? undefined : r1);
+  const r2 = await tileOk('skill', manifest.skills, 128, 0.9);
+  ok(r2 === true, 'AI 技能图标 30 张 128×128（四角透明 + 满版圆角徽章）', r2 === true ? undefined : r2);
+  const r3 = await tileOk('rune', manifest.runes, 128, 0.9);
+  ok(r3 === true, 'AI 符文图标 12 张 128×128（四角透明 + 满版圆角徽章）', r3 === true ? undefined : r3);
+  const r4 = await tileOk('ui', manifest.nav, 96, 0.88);
+  ok(r4 === true, 'AI 导航图标 5 张 96×96（四角透明 + 满版圆角徽章）', r4 === true ? undefined : r4);
+
+  /* 横幅 3 张：720×240、无透明通道（不透明满版） */
+  let badB = [];
+  for (const k of manifest.banners) {
+    const p = path.join(ART, 'ui', k + '.webp');
+    if (!existsSync(p)) { badB.push(k + ' missing'); continue; }
+    const m = await sharp(p).metadata();
+    if (m.width !== 720 || m.height !== 240 || m.hasAlpha) badB.push(k + ' ' + m.width + 'x' + m.height + ' a=' + m.hasAlpha);
+  }
+  ok(badB.length === 0, 'AI 横幅 3 张 720×240 不透明', badB);
+
+  /* 纸艺面板 192×192：四角透明、中心不透明（9-slice border-image 48 fill） */
+  {
+    const p = path.join(ART, 'ui/panel.webp');
+    let rp = true;
+    if (!existsSync(p)) rp = { missing: true };
+    else {
+      const m = await sharp(p).metadata();
+      const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      const c0 = Math.max(at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1));
+      const ctr = at(Math.floor(w / 2), Math.floor(h / 2));
+      if (m.width !== 192 || m.height !== 192 || c0 > 8 || ctr < 250) rp = { w: m.width, h: m.height, c0, ctr };
+    }
+    ok(rp === true, 'AI 纸纹面板 192×192（四角透明 + 中心不透明）', rp === true ? undefined : rp);
+  }
+
+  /* 品牌 3 件：应用图标 512 圆角 PNG、Logo 640×240 透明底、启动页 720×1280 不透明 */
+  {
+    const bad = [];
+    const pa = path.join(ART, 'brand/app_icon_512.png');
+    if (!existsSync(pa)) bad.push('app_icon missing');
+    else {
+      const m = await sharp(pa).metadata();
+      const b = await sharp(pa).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      if (m.width !== 512 || m.height !== 512 || at(0, 0) > 8 || at(256, 256) < 250) bad.push('app_icon ' + m.width + 'x' + m.height + ' a00=' + at(0, 0) + ' c=' + at(256, 256));
+    }
+    const pl = path.join(ART, 'brand/logo.webp');
+    if (!existsSync(pl)) bad.push('logo missing');
+    else {
+      const m = await sharp(pl).metadata();
+      const b = await sharp(pl).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const d = b.data, w = b.info.width, h = b.info.height;
+      const at = (x, y) => d[(y * w + x) * 4 + 3];
+      if (m.width !== 640 || m.height !== 240 || at(0, 0) > 8 || at(120, 120) < 200) bad.push('logo ' + m.width + 'x' + m.height + ' a00=' + at(0, 0) + ' em=' + at(120, 120));
+    }
+    const ps = path.join(ART, 'brand/splash.webp');
+    if (!existsSync(ps)) bad.push('splash missing');
+    else {
+      const m = await sharp(ps).metadata();
+      if (m.width !== 720 || m.height !== 1280 || m.hasAlpha) bad.push('splash ' + m.width + 'x' + m.height + ' a=' + m.hasAlpha);
+    }
+    ok(bad.length === 0, 'AI 品牌：应用图标 512 圆角 / Logo 640×240 透明底 / 启动页 720×1280 不透明', bad);
+  }
+}
+
 ok(manifest.heroes.length === 10, '10 个英雄资产');
 ok(manifest.avatars.length === 10, '10 个头像资产');
 ok(manifest.enemies.length === 6, '6 个小怪资产');

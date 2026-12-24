@@ -1,5 +1,5 @@
-/* v1.9 AI 美术构建（B 主体 56 张）：art_gen/processed|raw → assets/art/**（同名同 key）
- * 用法：node tools/build_art_ai.mjs [--only bg|boss|hero|avatar|enemy|pet]
+/* v1.9 AI 美术构建（主体 56 张 + P3 图标/UI/品牌 96 张）：art_gen/processed|p3/raw → assets/art/**（同名同 key）
+ * 用法：node tools/build_art_ai.mjs [--only bg|boss|hero|avatar|enemy|pet|equip|skill|rune|ui|brand]
  * 依赖：tools/.tooling/node_modules/sharp（构建期）；源图在 art_gen/（本地产物，不入库）
  * 说明：只替换 56 张主体资产；其余 121 张（技能/符文/装备图标、品质框/空槽、导航/横幅/面板、VFX、品牌）仍为原创矢量，由 build_art.mjs 生成。
  */
@@ -116,6 +116,130 @@ if (want('pet')) {
   for (const k of PETS) {
     const buf = await placeSprite(fs.readFileSync(srcOf('pet_' + k)), 160, 150, 8, 6, 134);
     await saveWebp(buf, 'pet/pet_' + k + '.webp', 88, 100);
+  }
+}
+
+/* ================= v1.9.0 P3：图标（装备 42 / 技能 30 / 符文 12）、导航 5、横幅 3、面板、品牌 3 =================
+   原始图在 art_gen/p3/raw/<key>.png（2048+ 方图 / 2688×1536 横幅 / 1536×2688 竖版启动页），全部满版生成；
+   图标/导航按原尺寸加圆角 alpha 遮罩；横幅取中央 3:1 带；启动页/Logo 叠加矢量标题文字（与原矢量版坐标同比例）。 */
+const P3 = path.join(GEN, 'p3/raw');
+function rawP3(key) {
+  const f = path.join(P3, key + '.png');
+  if (!fs.existsSync(f)) throw new Error('missing p3 raw: ' + key);
+  return f;
+}
+const P3_STYLES = ['t1', 't2', 't3', 't4', 'gugu', 'fire', 'thorn'];
+const P3_SLOTS = ['weapon', 'helmet', 'armor', 'boots', 'necklace', 'ring'];
+const P3_SKILLS = ['smash', 'whirl', 'warcry', 'bloodwhirl', 'bloodrage', 'holyshock', 'holyshield', 'meteor', 'iceshield', 'firestorm', 'pyroblast', 'void', 'arcane', 'arrowrain', 'windstep', 'explode', 'armorpierce', 'pierce', 'huntmark', 'shieldbash', 'earthsplit', 'holysmite', 'fireball', 'lavaburst', 'arcanemissiles', 'poisonarrow', 'snipe', 'dragonbane', 'firstaid', 'fighting'];
+const P3_RUNES = ['keen', 'tough', 'greed', 'lethal', 'focus', 'amplify', 'bulwark', 'regen', 'thorns', 'execute', 'wick', 'hunter'];
+const P3_NAV = ['dungeon', 'mine', 'manor', 'ach', 'bag'];
+const P3_BANNERS = ['dungeon', 'mine', 'manor'];
+const OL = '#4a3226';
+
+async function roundMask(buf, W, H, r) {
+  const svgM = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect x="0" y="0" width="${W}" height="${H}" rx="${r}" ry="${r}" fill="#fff"/></svg>`;
+  const base = await sharp(buf).resize(W, H, { fit: 'cover' }).ensureAlpha().png().toBuffer();
+  return sharp(base).composite([{ input: Buffer.from(svgM), blend: 'dest-in' }]).png().toBuffer();
+}
+async function p3Icon(key, outRel, q) {
+  const src = await sharp(rawP3(key)).resize(256, 256, { fit: 'cover' }).png().toBuffer();
+  const masked = await roundMask(src, 256, 256, 52);
+  const small = await sharp(masked).resize(128, 128, { fit: 'cover' }).png().toBuffer();
+  await saveWebp(small, outRel, q, 100);
+}
+
+if (want('equip')) {
+  for (const st of P3_STYLES) for (const sl of P3_SLOTS) {
+    const key = 'equip_' + st + '_' + sl;
+    await p3Icon(key, 'equip/' + key + '.webp', 90);
+  }
+}
+if (want('skill')) {
+  for (const k of P3_SKILLS) await p3Icon('skill_' + k, 'skill/skill_' + k + '.webp', 90);
+}
+if (want('rune')) {
+  for (const k of P3_RUNES) await p3Icon('rune_' + k, 'rune/rune_' + k + '.webp', 90);
+}
+if (want('ui')) {
+  /* 导航 5：96×96 圆角方形徽章（原矢量 rx=24/96 → 256 画布 r=64，再缩到 96） */
+  for (const k of P3_NAV) {
+    const src = await sharp(rawP3('nav_' + k)).resize(256, 256, { fit: 'cover' }).png().toBuffer();
+    const masked = await roundMask(src, 256, 256, 64);
+    const small = await sharp(masked).resize(96, 96, { fit: 'cover' }).png().toBuffer();
+    await saveWebp(small, 'ui/nav_' + k + '.webp', 90, 100);
+  }
+  /* 横幅 3：2688×1536 → 1440 宽 → 取中央 3:1 带 → 720×240 */
+  for (const k of P3_BANNERS) {
+    const wide = await sharp(rawP3('banner_' + k)).resize(1440, null, { fit: 'inside' }).png().toBuffer();
+    const m = await sharp(wide).metadata();
+    const bandH = Math.round(m.width / 3);
+    const top = Math.round((m.height - bandH) / 2);
+    const band = await sharp(wide).extract({ left: 0, top, width: m.width, height: bandH }).resize(720, 240, { fit: 'cover' }).png().toBuffer();
+    await saveWebp(band, 'ui/banner_' + k + '.webp', 86, 100);
+  }
+  /* 纸艺 9-slice 面板 192×192：AI 纸纹 + 矢量描边/缝线/金钉（与原面板同几何，可直接替换 border-image） */
+  {
+    const W = 192, H = 192;
+    /* AI 纸纹偏暗（内部 ≈237/226/202）；轻提亮到旧面板奶油色（≈253/248/232），保留纸纤维再叠矢量描边 */
+    const tex = await sharp(rawP3('panel_paper')).resize(W, H, { fit: 'cover' }).linear([1.0, 1.0, 1.0], [17, 23, 32]).ensureAlpha().png().toBuffer();
+    const rmask = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect x="6" y="5" width="180" height="180" rx="40" fill="#fff"/></svg>`);
+    const maskedTex = await sharp(tex).composite([{ input: rmask, blend: 'dest-in' }]).png().toBuffer();
+    const under = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect x="4" y="5" width="184" height="183" rx="41" fill="#c9a97e" opacity=".5"/></svg>`);
+    const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
+      `<rect x="13" y="12" width="166" height="166" rx="34" fill="none" stroke="#ead6b8" stroke-width="2" stroke-dasharray="6 5"/>` +
+      `<path d="M22 26 C50 12, 78 11, 104 12" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity=".85"/>` +
+      `<circle cx="24" cy="24" r="4" fill="#ffd166" stroke="#b98a3a" stroke-width="1.6"/><circle cx="168" cy="24" r="4" fill="#ffd166" stroke="#b98a3a" stroke-width="1.6"/>` +
+      `<circle cx="24" cy="168" r="4" fill="#ffd166" stroke="#b98a3a" stroke-width="1.6"/><circle cx="168" cy="168" r="4" fill="#ffd166" stroke="#b98a3a" stroke-width="1.6"/>` +
+      `</svg>`);
+    const base = await sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: under, left: 0, top: 0 }, { input: maskedTex, left: 0, top: 0 }, { input: overlay, left: 0, top: 0 }])
+      .png().toBuffer();
+    const edge = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><rect x="6" y="5" width="180" height="180" rx="40" fill="none" stroke="#c9a97e" stroke-width="3"/></svg>`);
+    const out = await sharp(base).composite([{ input: edge, left: 0, top: 0 }]).png().toBuffer();
+    await saveWebp(out, 'ui/panel.webp', 92, 100);
+  }
+}
+if (want('brand')) {
+  /* 应用图标 512 圆角（rx 112） */
+  {
+    const ai = await sharp(rawP3('app_icon')).resize(512, 512, { fit: 'cover' }).png().toBuffer();
+    const ico = await roundMask(ai, 512, 512, 112);
+    const file = path.join(OUT, 'brand/app_icon_512.png');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    await sharp(ico).png({ compressionLevel: 9, effort: 10 }).toFile(file);
+    note('brand/app_icon_512.png', fs.statSync(file).size);
+  }
+  /* 启动页 720×1280：AI 插画 + 矢量标题（坐标按 1080×1920 × 2/3） */
+  {
+    const base = await sharp(rawP3('splash')).resize(720, 1280, { fit: 'cover' }).png().toBuffer();
+    const ov = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280">` +
+      `<defs><linearGradient id="txt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a4d"/><stop offset="0.5" stop-color="#f5a623"/><stop offset="1" stop-color="#c97a00"/></linearGradient></defs>` +
+      `<text x="360" y="980" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC','SimHei',sans-serif" font-weight="900" font-size="112" fill="url(#txt)" stroke="${OL}" stroke-width="16" paint-order="stroke" letter-spacing="7">菇菇远征</text>` +
+      `<text x="360" y="1040" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="800" font-size="29" fill="#8a5a2b" letter-spacing="11">GUGU EXPEDITION</text>` +
+      `<text x="360" y="1102" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="700" font-size="25" fill="#6b5546" letter-spacing="5">离线单机 · 放置远征</text>` +
+      `</svg>`);
+    const out = await sharp(base).composite([{ input: ov, left: 0, top: 0 }]).png().toBuffer();
+    await saveWebp(out, 'brand/splash.webp', 84, 100);
+  }
+  /* Logo 640×240：AI 蘑菇徽章（裁中央 90% + 圆遮罩）+ 矢量文字 */
+  {
+    const meta = await sharp(rawP3('logo_emblem')).metadata();
+    const side = Math.round(Math.min(meta.width, meta.height) * 0.9);
+    const left = Math.round((meta.width - side) / 2), top = Math.round((meta.height - side) / 2);
+    const em = await sharp(rawP3('logo_emblem')).extract({ left, top, width: side, height: side }).resize(512, 512, { fit: 'fill' }).png().toBuffer();
+    const circle = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><circle cx="256" cy="256" r="256" fill="#fff"/></svg>`);
+    const masked = await sharp(em).composite([{ input: circle, blend: 'dest-in' }]).png().toBuffer();
+    const em208 = await sharp(masked).resize(208, 208).png().toBuffer();
+    const txt = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240">` +
+      `<defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a4d"/><stop offset="0.5" stop-color="#f5a623"/><stop offset="1" stop-color="#c97a00"/></linearGradient></defs>` +
+      `<text x="214" y="142" font-family="'Microsoft YaHei','PingFang SC','SimHei',sans-serif" font-weight="900" font-size="94" fill="url(#lg)" stroke="${OL}" stroke-width="13" paint-order="stroke" letter-spacing="2">菇菇远征</text>` +
+      `<text x="220" y="196" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-weight="800" font-size="25" fill="#8a5a2b" letter-spacing="9">GUGU EXPEDITION</text>` +
+      `</svg>`);
+    const logo = await sharp({ create: { width: 640, height: 240, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: em208, left: 6, top: 16 }, { input: txt, left: 0, top: 0 }]).png().toBuffer();
+    const file = path.join(OUT, 'brand/logo.webp');
+    await sharp(logo).webp({ quality: 92, alphaQuality: 100, smartSubsample: true, effort: 5 }).toFile(file);
+    note('brand/logo.webp', fs.statSync(file).size);
   }
 }
 
