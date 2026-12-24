@@ -132,12 +132,12 @@
     S.dirty = true;
   }
 
-  /* 所有按时间恢复的资源：灯油 / 矿镐 / 副本次数 */
+  /* 所有按时间恢复的资源：灯油 / 矿镐 / 试炼次数 */
   function recoverTimed(now) {
     now = now || Date.now();
     applyOilRegen(now);
     L.recoverPicks(S.save, now);
-    L.recoverDungeons(S.save, now);
+    L.recoverChallenges(S.save, now);
   }
 
   /* ================= 装备栏 ================= */
@@ -251,17 +251,74 @@
     if (L.isBossStage(stage)) return ' · BOSS';
     return '';
   }
+  /* v1.8：HUD 第二块——词缀行（主线）/ 规则或今日限制（试炼） */
+  function renderAffixRow(sv, ch) {
+    var el = $('stageAffix');
+    if (!el) return;
+    if (ch) {
+      var def = L.challengeDef(ch.key), txt, glyph, color;
+      if (ch.restriction) {
+        var rdef = D.CH_RESTRICTION_BY_KEY[ch.restriction];
+        txt = '今日限制：' + (rdef ? rdef.name : ch.restriction);
+        glyph = '限'; color = '#3b8cff';
+        el._desc = rdef ? (rdef.name + '：' + rdef.desc) : txt;
+      } else {
+        /* HUD 行用短规则（避免 320 宽撑宽 chip）；完整 desc 留给点击 toast 与开战横幅 */
+        txt = def ? (def.rule || def.desc) : '';
+        glyph = def ? def.glyph : '试'; color = def ? def.color : '#9aa4b2';
+        el._desc = def ? (def.name + '：' + (def.desc || def.rule)) : '';
+      }
+      el.innerHTML = '<i class="af-g" style="background:' + color + '">' + glyph + '</i><b>' + escHtml(txt) + '</b>';
+      el.classList.remove('hidden');
+      return;
+    }
+    var af = Battle.state && Battle.state.affix;
+    if (!af) { el.classList.add('hidden'); el.innerHTML = ''; el._desc = ''; return; }
+    el.innerHTML = '<i class="af-g" style="background:' + af.color + '">' + af.glyph + '</i><b>' + af.name + '</b><em>' + af.short + '</em>';
+    el.classList.remove('hidden');
+    el._desc = af.name + '：' + af.desc;
+  }
+  function escHtml(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  /* v1.8：限时爆发实时计分估算（伤害 · 预计评级） */
+  function renderChScore(ch) {
+    var el = $('chScore');
+    if (!el) return;
+    if (!ch || ch.mode !== 'dps') { el.classList.add('hidden'); el.innerHTML = ''; return; }
+    var def = L.challengeDef(ch.key);
+    var tier = L.challengeTier('dps', { score: ch.score, power: ch.startedPower || S.power || 1 });
+    el.innerHTML = '<i class="af-g" style="background:#f0652f">爆</i><span>伤害 <b>' + fmt(ch.score) + '</b></span><em>· 预计</em>' +
+      '<em class="tier" style="background:' + D.CH_TIER_COLOR[tier] + '">' + tier + '</em>';
+    el.classList.remove('hidden');
+  }
   function renderHud() {
     var sv = S.save, info = L.evolveInfo(sv);
+    var Bs = Battle.state || {}, ch = Bs.challenge || null;
     $('powerVal').textContent = fmt(S.power);
     $('goldVal').textContent = fmt(sv.gold);
-    $('stageLabel').textContent = L.stageLabel(sv.stage) + stageSuffix(sv.stage);
-    $('stageCount').textContent = sv.kills + '/' + D.ENEMIES_PER_STAGE;
-    $('stageFill').style.width = Math.round(sv.kills / D.ENEMIES_PER_STAGE * 100) + '%';
+    if (ch) {
+      /* v1.8 试炼 HUD：名称 + 剩余时间 / 首领进度 + 进度条 */
+      var cdef = L.challengeDef(ch.key);
+      $('stageLabel').textContent = cdef ? cdef.name : '试炼';
+      var remain = Math.max(0, ch.dur - ch.t);
+      if (ch.mode === 'bossrush') $('stageCount').textContent = '首领 ' + Math.min(ch.bossIdx, (D.CH_BOSS.bossrush && D.CH_BOSS.bossrush.count) || 3) + '/' + ((D.CH_BOSS.bossrush && D.CH_BOSS.bossrush.count) || 3);
+      else if (ch.mode === 'survive') $('stageCount').textContent = Math.ceil(remain) + 's · 击 ' + (ch.kills || 0);
+      else if (ch.mode === 'restrict') $('stageCount').textContent = Math.ceil(remain) + 's';
+      else $('stageCount').textContent = Math.ceil(remain) + 's';
+      var pct = ch.mode === 'bossrush'
+        ? Math.round(Math.min(1, ch.kills / ((D.CH_BOSS.bossrush && D.CH_BOSS.bossrush.count) || 3)) * 100)
+        : Math.round(Math.min(1, ch.t / ch.dur) * 100);
+      $('stageFill').style.width = pct + '%';
+    } else {
+      $('stageLabel').textContent = L.stageLabel(sv.stage) + stageSuffix(sv.stage);
+      $('stageCount').textContent = sv.kills + '/' + D.ENEMIES_PER_STAGE;
+      $('stageFill').style.width = Math.round(sv.kills / D.ENEMIES_PER_STAGE * 100) + '%';
+    }
     $('lvText').textContent = 'Lv.' + sv.level + ' ' + L.classOf(sv).name;
     var need = L.expNeed(sv.level);
     $('expFill').style.width = (sv.level >= D.LEVEL_CAP ? 100 : Math.round(sv.exp / need * 100)) + '%';
-    $('btnEvolve').classList.toggle('hidden', !info.ok);
+    $('btnEvolve').classList.toggle('hidden', !!ch || !info.ok);
+    renderAffixRow(sv, ch);
+    renderChScore(ch);
 
     $('chipRare').textContent = '史诗+ ' + (L.rarityChanceAtLeast(sv.lampLv, 3) * 100).toFixed(1) + '%';
     $('chipPity').textContent = '保底 ' + sv.pity + '/' + D.PITY_MAX;
@@ -277,12 +334,13 @@
     $('btnUpLamp').disabled = sv.gold < up;
     $('btnComp').textContent = '同伴 ' + sv.companions.unlocked.length + '/' + D.COMPANIONS.length;
     /* v1.7：灯焰爆发充能环 / 2 倍速按钮 */
-    var bb = $('btnBurst'), hb = Battle.state && Battle.state.hero;
+    var bb = $('btnBurst'), hb = Bs.hero;
     if (bb && hb) {
       var rp = Math.max(0, Math.min(1, (hb.rage || 0) / D.BURST.max));
       bb.style.setProperty('--p', Math.round(rp * 100));
       bb.classList.toggle('full', (hb.rage || 0) >= D.BURST.max);
       bb.classList.toggle('charging', (hb.rage || 0) < D.BURST.max);
+      bb.classList.toggle('off', !!(ch && ch.restriction === 'noburst'));
     }
     var sb = $('btnSpeed');
     if (sb) {
@@ -292,6 +350,8 @@
       sb.textContent = sm + 'x';
       sb.classList.toggle('on', sm > 1);
     }
+    var qb = $('btnQuit');
+    if (qb) qb.classList.toggle('hidden', !ch);
     updateNav();
     syncMusic();
   }
@@ -305,10 +365,10 @@
   }
   function updateNav() {
     var sv = S.save, now = Date.now();
-    L.recoverDungeons(sv, now);
+    L.recoverChallenges(sv, now);
     L.recoverPicks(sv, now);
     var dsum = 0;
-    D.DUNGEONS.forEach(function (d) { dsum += sv.dungeons[d.key].n; });
+    D.CHALLENGES.forEach(function (c) { dsum += ((sv.challenges && sv.challenges[c.key]) || {}).n || 0; });
     setBadge('badgeDungeon', dsum, false);
     setBadge('badgeMine', Math.floor(sv.mine.picks), false);
     var ripe = 0;
@@ -329,6 +389,7 @@
       return 'title';
     }
     var sv = S.save;
+    if (Battle.state && Battle.state.challenge) return 'boss'; /* v1.8：试炼中统一用首领曲 */
     if (sv.stage > D.TOTAL_STORY_STAGES) return 'tower';
     if (L.isBossStage(sv.stage)) return 'boss';
     return 'battle';
@@ -347,9 +408,9 @@
   /* ================= 点灯 ================= */
   /* 单次开装备（点灯 / 装备副本共用）：掉落判定统一走 L.resolveDrop
      （更强且部位未锁定 → 自动换上；否则按自动分解线分解或进背包；满包按规则腾位） */
-  function pullOne(minRar) {
+  function pullOne(minRar, slotKey) {
     var sv = S.save;
-    var drop = L.rollDrop(sv.lampLv, sv.pity, Math.random, minRar || 0);
+    var drop = L.rollDrop(sv.lampLv, sv.pity, Math.random, minRar || 0, slotKey || null);
     sv.pity = drop.pity; sv.totalLamps++;
     var item = drop.item;
     if (item.rar >= 5 && sv.flags) sv.flags.myth = true;
@@ -873,84 +934,198 @@
     return a.join(' · ');
   }
 
-  /* ---------- 副本 ---------- */
-  function dungeonRewardText(key) {
-    var sv = S.save;
-    if (key === 'gold') return '奖励：约 ' + fmt(Math.round(L.stageClearGold(sv.stage) * 8 * S.stats.goldMul)) + ' 金币（随主线关卡提升）';
-    if (key === 'gear') return '奖励：' + D.DUNGEON_GEAR_DROPS + ' 件保底' + D.RARITIES[D.DUNGEON_GEAR_MIN_RAR].name + '以上装备（Lv.' + sv.lampLv + '）';
-    return '奖励：' + (2 + Math.floor(sv.stage / 25)) + ' 技能书（用于提升职业技能等级）';
+  /* ---------- 副本 → v1.8：4 类试炼（真实战斗 + S–D 评级） ---------- */
+  function chRewardPreview(key) {
+    /* 用当前存档按 S 级估算奖励预览，格式与发奖一致 */
+    var rw = L.challengeReward(S.save, key, 'S');
+    var parts = [];
+    if (rw.gold) parts.push('金币 ' + fmt(rw.gold));
+    if (rw.books) parts.push('技能书 ×' + rw.books);
+    if (rw.ore) parts.push('矿石 ×' + rw.ore);
+    if (rw.gear) parts.push('指定部位装备 ×' + rw.gear + '（' + D.RARITIES[2].name + '+）');
+    return parts.join(' · ');
   }
-  function updateDungeonLive() {
+  function chCardHtml(c, sv, now) {
+    var rec = (sv.challenges && sv.challenges[c.key]) || { n: 0, ts: now };
+    var best = (sv.chBest && sv.chBest[c.key]) || '';
+    var bestHtml = best
+      ? '<span class="ch-rank" style="background:' + D.CH_TIER_COLOR[best] + '" title="历史最佳评级">' + best + '</span>'
+      : '<span class="ch-rank none" title="尚未挑战">–</span>';
+    var extra = '';
+    if (c.mode === 'bossrush') {
+      extra += '<div class="ch-slots">';
+      D.SLOTS.forEach(function (sl) {
+        extra += '<button class="ch-slot-btn' + (sv.chSlot === sl.key ? ' on' : '') + '" data-chslot="' + sl.key + '">' + sl.name + '</button>';
+      });
+      extra += '</div>';
+    }
+    if (c.mode === 'restrict') {
+      var rr = L.challengeRestriction(now);
+      extra += '<div class="ch-rules ch-today" data-today>今日限制：<b>' + rr.name + '</b> — ' + rr.desc + '</div>';
+    }
+    return '<div class="dg-card ch-card" data-chcard="' + c.key + '">' +
+      '<span class="dg-ico" style="background:' + c.color + '">' + c.glyph + '</span>' +
+      '<div class="dg-body">' +
+        '<div class="dg-name">' + c.name + ' ' + bestHtml + '<span class="dg-att" id="chAtt_' + c.key + '">次数 ' + rec.n + '/' + c.max + '</span></div>' +
+        '<div class="dg-desc">' + c.desc + '</div>' +
+        '<div class="ch-rules">规则：<b>' + (c.rule || '') + '</b></div>' +
+        extra +
+        '<div class="ch-reward" id="chSub_' + c.key + '">S 级奖励：' + chRewardPreview(c.key) + '</div>' +
+      '</div>' +
+      '<button class="btn btn-dg" data-ch="' + c.key + '"' + (rec.n < 1 ? ' disabled' : '') + '>' + (rec.n < 1 ? '恢复中' : '挑战') + '</button>' +
+    '</div>';
+  }
+  function chCardSubText(c, rec, now) {
+    if (rec.n < 1) {
+      return '下次恢复 <b>' + fmtSec(L.challengeNextIn(S.save, c.key, now)) + '</b> 后（每 ' + Math.round(c.recoverSec / 3600) + ' 小时 +1）';
+    }
+    return 'S 级奖励：' + chRewardPreview(c.key);
+  }
+  function updateChallengeLive() {
     var sv = S.save, now = Date.now();
-    D.DUNGEONS.forEach(function (d) {
-      var rec = sv.dungeons[d.key], att = $('dgAtt_' + d.key);
+    L.recoverChallenges(sv, now);
+    D.CHALLENGES.forEach(function (c) {
+      var rec = sv.challenges[c.key], att = $('chAtt_' + c.key);
       if (!att) return;
-      att.textContent = '次数 ' + rec.n + '/' + d.max;
-      var btn = doc.querySelector('#modalBody [data-dg="' + d.key + '"]');
+      att.textContent = '次数 ' + rec.n + '/' + c.max;
+      var btn = doc.querySelector('#modalBody [data-ch="' + c.key + '"]');
       if (btn) { btn.disabled = rec.n < 1; btn.textContent = rec.n < 1 ? '恢复中' : '挑战'; }
-      var sub = $('dgSub_' + d.key);
-      if (sub) sub.innerHTML = rec.n < 1 ? ('下次恢复 ' + fmtSec(L.dungeonNextIn(sv, d.key, now)) + ' 后（每 ' + Math.round(d.recoverSec / 3600) + ' 小时 +1）') : dungeonRewardText(d.key);
+      var sub = $('chSub_' + c.key);
+      if (sub) sub.innerHTML = chCardSubText(c, rec, now);
     });
+    /* 限制试炼的「今日限制」跨天实时刷新 */
+    var rr = L.challengeRestriction(now), card = doc.querySelector('#modalBody [data-chcard="restrict"] .ch-rules[data-today]');
+    if (card) card.innerHTML = '今日限制：<b>' + rr.name + '</b> — ' + rr.desc;
   }
-  function openDungeonModal(resultText) {
+  function openChallengeModal() {
     var sv = S.save, now = Date.now();
-    L.recoverDungeons(sv, now);
-    var html = '<div class="m-banner"><img src="assets/art/ui/banner_dungeon.webp" alt=""></div>';
-    if (resultText) html += '<div class="res-banner">' + resultText + '</div>';
-    D.DUNGEONS.forEach(function (d) {
-      var rec = sv.dungeons[d.key], req = L.dungeonReqPower(sv.stage, d.key), ok = S.power >= req;
-      html += '<div class="dg-card">' +
-        '<span class="dg-ico" style="background:' + d.color + '">' + d.glyph + '</span>' +
-        '<div class="dg-body"><div class="dg-name">' + d.name + ' <span class="dg-att" id="dgAtt_' + d.key + '">次数 ' + rec.n + '/' + d.max + '</span></div>' +
-        '<div class="dg-desc">' + d.desc + ' · 推荐战力 ' + fmt(req) + ' <b class="' + (ok ? 'ok' : 'bad') + '">' + (ok ? '可挑战' : '战力不足') + '</b></div>' +
-        '<div class="dg-sub" id="dgSub_' + d.key + '">' + dungeonRewardText(d.key) + '</div></div>' +
-        '<button class="btn btn-dg" data-dg="' + d.key + '"' + (rec.n < 1 ? ' disabled' : '') + '>' + (rec.n < 1 ? '恢复中' : '挑战') + '</button></div>';
+    L.recoverChallenges(sv, now);
+    var html = '<div class="m-banner"><img src="assets/art/ui/banner_dungeon.webp" alt=""></div>' +
+      '<p class="m-sub">4 类真实战斗试炼：按表现评 <b>S / A / B / C / D</b> 级发奖；不消耗灯油、不推进主线，结束后回到当前关卡继续。每项 <b>2 次</b>，按时间恢复。</p>';
+    D.CHALLENGES.forEach(function (c) {
+      var card = chCardHtml(c, sv, now);
+      html += card;
     });
     html += '<div class="m-actions"><button class="btn btn-ghost" id="mOk">关闭</button></div>';
-    openModal('副本', html, function (body) {
+    openModal('试炼', html, function (body) {
       body.querySelector('#mOk').onclick = closeModal;
-      var bs = body.querySelectorAll('[data-dg]');
-      for (var i = 0; i < bs.length; i++) bs[i].onclick = function () { doDungeon(this.getAttribute('data-dg')); };
+      var bs = body.querySelectorAll('[data-ch]');
+      for (var i = 0; i < bs.length; i++) bs[i].onclick = function () { startChallengeFromModal(this.getAttribute('data-ch')); };
+      var sb = body.querySelectorAll('[data-chslot]');
+      for (var j = 0; j < sb.length; j++) sb[j].onclick = function () {
+        var k = this.getAttribute('data-chslot');
+        if (!D.SLOT_BY_KEY[k]) return;
+        S.save.chSlot = k;
+        A.sfx('enh'); writeSave();
+        var card = doc.querySelector('#modalBody [data-chcard="bossrush"]');
+        if (card) {
+          var old = card.querySelectorAll('.ch-slot-btn');
+          for (var q = 0; q < old.length; q++) old[q].classList.toggle('on', old[q].getAttribute('data-chslot') === k);
+        }
+        updateChallengeLive();
+      };
     });
-    modalUpdater = updateDungeonLive;
+    modalUpdater = updateChallengeLive;
   }
-  function doDungeon(key) {
-    var sv = S.save, now = Date.now();
-    L.recoverDungeons(sv, now);
-    var d = D.DUNGEON_BY_KEY[key], rec = sv.dungeons[key];
-    if (!d || !rec) return;
-    if (rec.n < 1) { showToast('次数不足，' + Math.round(d.recoverSec / 3600) + ' 小时恢复 1 次', 1700); A.sfx('error'); return; }
-    var req = L.dungeonReqPower(sv.stage, key);
-    if (S.power < req) { showToast('战力不足（推荐 ' + fmt(req) + '），提升后再来', 1900); A.sfx('error'); return; }
+  function startChallengeFromModal(key) {
+    var sv = S.save, now = Date.now(), def = L.challengeDef(key);
+    if (!def) return;
+    if (Battle.state && Battle.state.challenge) { showToast('试炼进行中，先完成或放弃', 1600); A.sfx('error'); return; }
+    L.recoverChallenges(sv, now);
+    var rec = sv.challenges[key];
+    if (!rec || rec.n < 1) { showToast('次数不足，' + Math.round(def.recoverSec / 3600) + ' 小时恢复 1 次', 1700); A.sfx('error'); return; }
+    if (rec.n >= def.max) rec.ts = now; /* 仅在原本满次数时重置恢复计时，沿用 recoverChallenges 语义 */
     rec.n -= 1;
-    var st = S.stats, resultText = '', best = -1;
-    if (key === 'gold') {
-      var g = Math.round(L.stageClearGold(sv.stage) * 8 * st.goldMul);
-      sv.gold += g;
-      resultText = '金币副本通关：获得 <b>+' + fmt(g) + ' 金币</b>';
-    } else if (key === 'gear') {
-      var rep = 0, gain = 0, salv = 0, bagged = 0;
-      for (var i = 0; i < D.DUNGEON_GEAR_DROPS; i++) {
-        var r = pullOne(D.DUNGEON_GEAR_MIN_RAR);
-        salv += r.gold || 0;
-        if (r.kind === 'equipped') { rep++; gain += r.delta; if (r.item.rar > best) best = r.item.rar; }
-        else if (r.kind === 'bagged') { bagged++; if (r.item.rar > best) best = r.item.rar; }
-      }
-      resultText = '装备副本通关：开出 ' + D.DUNGEON_GEAR_DROPS + ' 件，换上 <b>' + rep + '</b> 件' +
-        (gain > 0 ? '（战力 <b>+' + gain + '</b>）' : '') +
-        (bagged > 0 ? '，入包 <b>' + bagged + '</b> 件' : '') +
-        (salv > 0 ? '，分解 +' + fmt(salv) + ' 金币' : '') +
-        (best >= 4 ? ' · 最高 ' + D.RARITIES[best].name : '');
-    } else {
-      var books = 2 + Math.floor(sv.stage / 25);
-      sv.books = (sv.books || 0) + books;
-      resultText = '技能书副本通关：获得 <b>+' + books + ' 技能书</b>';
-    }
-    sv.life.dungeon++;
-    A.sfx('clear');
-    writeSave(); renderAll();
-    openDungeonModal(resultText);
+    closeModal();
+    if (!Battle.startChallenge(key)) { rec.n += 1; showToast('无法开始试炼'); return; }
+    A.unlock(); A.sfx('dungeon');
+    writeSave();
+    setTicker('试炼开始：<b>' + def.name + '</b> — ' + (def.rule || def.desc));
+    renderAll();
   }
+  function quitChallenge() {
+    if (!(Battle.state && Battle.state.challenge)) return;
+    Battle.abandonChallenge();
+  }
+
+  /* 试炼结算（由 game.js finishChallenge 同步回调） */
+  GG.onChallengeEnd = function (res) {
+    var sv = S.save, def = L.challengeDef(res.key);
+    if (!def) return;
+    var rw = L.challengeReward(sv, res.key, res.tier);
+    var beforePower = S.power, prevBest = sv.chBest[res.key] || '';
+    if (rw.gold) sv.gold += rw.gold;
+    if (rw.books) sv.books = (sv.books || 0) + rw.books;
+    if (rw.ore) sv.mine.ore = (sv.mine.ore || 0) + rw.ore;
+    var gearTxt = '', gearRep = 0, gearBag = 0, gearSalv = 0, gearBest = -1, gearFull = 0;
+    for (var i = 0; i < rw.gear; i++) {
+      var r = pullOne(2, sv.chSlot);
+      gearSalv += r.gold || 0;
+      if (r.kind === 'equipped') { gearRep++; if (r.item.rar > gearBest) gearBest = r.item.rar; }
+      else if (r.kind === 'bagged') { gearBag++; if (r.item.rar > gearBest) gearBest = r.item.rar; }
+      else { gearFull++; if (r.item.rar > gearBest) gearBest = r.item.rar; }
+    }
+    if (rw.gear) {
+      var slName = (D.SLOT_BY_KEY[sv.chSlot] || { name: '' }).name;
+      gearTxt = '装备 ' + rw.gear + ' 件（' + slName + '）：换上 ' + gearRep + ' 件' +
+        (gearBag ? '，入包 ' + gearBag + ' 件' : '') +
+        (gearSalv ? '，分解 +' + fmt(gearSalv) + ' 金币' : '') +
+        (gearBest >= 4 ? '，最高 ' + D.RARITIES[gearBest].name : '');
+    }
+    sv.chBest[res.key] = L.betterTier(prevBest, res.tier);
+    sv.life.dungeon++;
+    applyStats({ healDelta: true });
+    var newBest = sv.chBest[res.key] !== prevBest;
+    var powerDelta = S.power - beforePower;
+    /* 新达成、尚未领取的试炼成就提示 */
+    var achTips = [];
+    D.ACHIEVEMENTS.forEach(function (a) {
+      if ((a.id === 'chS' || a.id === 'chAllS') && L.achStatus(sv, a) === 'claim') achTips.push(a.name);
+    });
+    writeSave();
+    renderAll();
+    /* 评级与成绩 */
+    var scoreLine;
+    if (res.mode === 'dps') {
+      scoreLine = '伤害 <b>' + fmt(res.score) + '</b>（' + res.dur + ' 秒 · 战力倍率 ×' + (res.score / Math.max(1, S.power * res.dur / 2.3)).toFixed(2) + '）';
+    } else if (res.mode === 'survive') {
+      scoreLine = '存活 <b>' + Math.round(res.t) + '</b> 秒 · 剩余生命 <b>' + Math.round(res.hpPct * 100) + '%</b> · 击杀 <b>' + res.kills + '</b>';
+    } else if (res.mode === 'bossrush') {
+      scoreLine = '击败首领 <b>' + res.kills + '/' + ((D.CH_BOSS.bossrush && D.CH_BOSS.bossrush.count) || 3) + '</b> · 用时 <b>' + res.t.toFixed(1) + '</b> 秒';
+    } else {
+      var rdef = D.CH_RESTRICTION_BY_KEY[res.restriction];
+      scoreLine = '限制 <b>' + (rdef ? rdef.name : res.restriction) + '</b> · ' + (res.kills ? '击杀用时 <b>' + res.t.toFixed(1) + '</b> 秒' : '未击败首领（' + Math.round(res.t) + ' 秒）');
+    }
+    var reasonTxt = res.reason === 'quit' ? '已放弃，本次不计奖励（次数已消耗）'
+      : res.reason === 'dead' ? '英雄倒下，试炼失败' : res.reason === 'time' ? (res.mode === 'survive' ? '撑过全部时间！' : '时间到') : '完成';
+    var rwParts = [];
+    if (rw.gold) rwParts.push('金币 <b>+' + fmt(rw.gold) + '</b>');
+    if (rw.books) rwParts.push('技能书 <b>+' + rw.books + '</b>');
+    if (rw.ore) rwParts.push('矿石 <b>+' + rw.ore + '</b>');
+    if (rw.gear) rwParts.push(gearTxt);
+    var rewardLine = rwParts.length ? rwParts.join('<br>') : '本次未获得奖励（D 级以下）';
+    var html = '<div class="ch-result-top">' +
+        '<span class="ch-rank big" style="background:' + D.CH_TIER_COLOR[res.tier] + '">' + res.tier + '</span>' +
+        '<div><div class="ch-result-name">' + def.name + '<span class="dg-att">最佳 ' + (sv.chBest[res.key] || '–') + '</span></div>' +
+        '<div class="ch-result-sub">' + reasonTxt + (newBest ? ' · <b style="color:#d16a00">新纪录！</b>' : '') + '</div></div>' +
+      '</div>' +
+      '<div class="ch-result-rows">' +
+        '<div>' + scoreLine + '</div>' +
+        '<div>奖励：' + rewardLine + '</div>' +
+        (powerDelta > 0 ? '<div>战力 <b>+' + fmt(powerDelta) + '</b></div>' : '') +
+      '</div>' +
+      (achTips.length ? '<div class="ch-result-ach">成就可领取：<b>' + achTips.join('、') + '</b>（在成就弹窗领取）</div>' : '');
+    var again = (sv.challenges[res.key] && sv.challenges[res.key].n > 0) ? '<button class="btn btn-primary" id="mAgain">再来一次</button>' : '';
+    html += '<div class="m-actions">' + again + '<button class="btn btn-ghost" id="mOk">关闭</button></div>';
+    if (res.tier === 'S') A.sfx('rare');
+    else if (res.reason === 'dead' || res.reason === 'quit') A.sfx('die');
+    else A.sfx('clear');
+    openModal('试炼结算', html, function (body) {
+      body.querySelector('#mOk').onclick = closeModal;
+      var ag = body.querySelector('#mAgain');
+      if (ag) ag.onclick = function () { startChallengeFromModal(res.key); };
+    });
+  };
 
   /* ---------- 矿山 ---------- */
   function updateMineLive() {
@@ -1191,7 +1366,7 @@
   }
   function openBagModal(resultText) {
     var sv = S.save, items = L.bagItems(sv), now = Date.now();
-    L.recoverDungeons(sv, now); L.recoverPicks(sv, now);
+    L.recoverChallenges(sv, now); L.recoverPicks(sv, now);
     var html = '';
     if (resultText !== undefined) bagUi.result = resultText || '';
     if (bagUi.result) html += '<div class="res-banner">' + bagUi.result + '</div>';
@@ -1361,11 +1536,11 @@
       '<textarea class="set-area" id="expArea" readonly></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnCopy">复制存档码</button></div></div>' +
       '<div class="set-block"><div class="set-label"><span>导入存档码（会覆盖当前进度）</span></div>' +
-      '<textarea class="set-area" id="impArea" placeholder="把 GUGU5. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. / GUGU4. 也兼容）"></textarea>' +
+      '<textarea class="set-area" id="impArea" placeholder="把 GUGU6. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. / GUGU4. / GUGU5. 也兼容）"></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.7.0 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v1.8.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeSave(S.save);
@@ -1565,6 +1740,15 @@
     writeSave();
   };
 
+  /* v1.8：试炼进行中屏蔽导航 / 设置 / 转职（结果弹窗不受影响） */
+  function challengeBusy() {
+    if (Battle.state && Battle.state.challenge) {
+      showToast('试炼进行中，先完成或放弃', 1500);
+      return true;
+    }
+    return false;
+  }
+
   /* ================= 事件绑定 ================= */
   function bindEvents() {
     $('btnLamp').addEventListener('click', function () { A.unlock(); doPull(1); });
@@ -1573,18 +1757,25 @@
     $('btnEnhance').addEventListener('click', doEnhance);
     $('btnComp').addEventListener('click', openCompModal);
     $('btnChar').addEventListener('click', openCharModal);
-    $('btnDungeon').addEventListener('click', function () { A.unlock(); openDungeonModal(''); });
-    $('btnMine').addEventListener('click', function () { A.unlock(); openMineModal(''); });
-    $('btnManor').addEventListener('click', function () { A.unlock(); openManorModal(''); });
-    $('btnAch').addEventListener('click', function () { A.unlock(); openAchModal(''); });
-    $('btnBag').addEventListener('click', function () { A.unlock(); openBagFresh(); });
+    $('btnDungeon').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openChallengeModal(); });
+    $('btnMine').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openMineModal(''); });
+    $('btnManor').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openManorModal(''); });
+    $('btnAch').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openAchModal(''); });
+    $('btnBag').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openBagFresh(); });
+    var bq = $('btnQuit');
+    if (bq) bq.addEventListener('click', function () { A.unlock(); quitChallenge(); });
+    var afRow = $('stageAffix'), scRow = $('chScore');
+    if (afRow) afRow.addEventListener('click', function () { if (this._desc) showToast(this._desc, 2400); });
+    if (scRow) scRow.addEventListener('click', function () { showToast('限时爆发：60 秒内对训练桩打出尽可能高的伤害，按伤害与入场战力评级', 2400); });
     $('btnLockEquip').addEventListener('click', doToggleEquipLock);
     $('modal').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
     root.addEventListener('pointerdown', function () { A.unlock(); }, { passive: true });
-    $('btnEvolve').addEventListener('click', openEvolveModal);
-    $('btnSettings').addEventListener('click', openSettingsModal);
+    $('btnEvolve').addEventListener('click', function () { if (challengeBusy()) return; openEvolveModal(); });
+    $('btnSettings').addEventListener('click', function () { if (challengeBusy()) return; openSettingsModal(); });
     $('btnBurst').addEventListener('click', function () {
       A.unlock();
+      var chNow = Battle.state && Battle.state.challenge;
+      if (chNow && chNow.restriction === 'noburst') { showToast('今日限制「禁爆发」：灯焰爆发不可用', 1500); A.sfx('error'); return; }
       if (!Battle.burst || !Battle.burst()) { showToast('附近没有敌人，灯焰已蓄满待发', 1400); return; }
       var b = $('btnBurst'); b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
       renderHud();

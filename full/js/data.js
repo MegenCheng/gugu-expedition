@@ -4,7 +4,7 @@
   var GG = root.GG = root.GG || {};
   var D = {};
 
-  D.VERSION = 5;
+  D.VERSION = 6;
   D.SAVE_KEY = 'gugu_expedition_save_v2';
   D.OLD_SAVE_KEY = 'gugu_expedition_save_v1';
 
@@ -211,6 +211,67 @@
   D.SPEED2_UNLOCK_CLEARED = 10; /* 通关第 10 关解锁 2 倍速 */
   D.PRESET_SLOTS = 3;           /* 构筑预设槽数 */
 
+  /* ================= v1.8：关卡词缀 / 首领机制 / 副本试炼 ================= */
+  D.AFFIX_FREE_UNTIL = 10;      /* 第 1–10 关无词缀，第 11 关起每关 1 个 */
+  D.STAGE_AFFIX = {
+    regen:  { key: 'regen',  name: '再生',   glyph: '生', color: '#3fae5a', short: '每5秒回2%',
+              desc: '敌人每 5 秒回复 2% 最大生命', regenPct: 0.02, regenEvery: 5 },
+    thorns: { key: 'thorns', name: '荆棘甲', glyph: '棘', color: '#e08a3d', short: '反伤4%',
+              desc: '敌人受击时反弹本次伤害的 4%（单次不超过你最大生命的 2.5%，可被护盾吸收）', reflectPct: 0.04, reflectCap: 0.025 },
+    slow:   { key: 'slow',   name: '迟缓',   glyph: '缓', color: '#6f8fe8', short: '攻速-15%',
+              desc: '你的攻击速度降低 15%', heroSpdMul: 0.85 },
+    twin:   { key: 'twin',   name: '双生',   glyph: '双', color: '#b06fe0', short: '半血分裂',
+              desc: 'BOSS 生命降到一半时分裂成两只小 BOSS（各 35% 生命、攻击 75%）', bossOnly: true,
+              splitAt: 0.5, splitHpPct: 0.35, splitAtkMul: 0.75, splitGapMul: 1.1 },
+    swift:  { key: 'swift',  name: '疾行',   glyph: '疾', color: '#3fb6c9', short: '移速+25%',
+              desc: '敌人移动速度 +25%，攻击间隔 -10%', enemySpdMul: 1.25, enemyGapMul: 0.9 },
+    rage:   { key: 'rage',   name: '狂怒',   glyph: '怒', color: '#e0503d', short: '攻击+15%',
+              desc: '敌人攻击力 +15%', enemyAtkMul: 1.15 }
+  };
+  /* 按章节轮换：normal 普通关池（按关序取模）、boss 首领池（按本章第几个 BOSS 取模） */
+  D.AFFIX_POOL = [
+    { normal: ['regen', 'slow'],                  boss: ['regen'] },
+    { normal: ['regen', 'slow', 'thorns'],        boss: ['regen', 'thorns'] },
+    { normal: ['slow', 'thorns', 'swift'],        boss: ['twin', 'thorns'] },
+    { normal: ['regen', 'thorns', 'swift', 'rage'], boss: ['twin', 'swift'] },
+    { normal: ['thorns', 'swift', 'rage', 'regen'], boss: ['rage', 'twin'] }
+  ];
+  D.AFFIX_POOL_TOWER = {
+    normal: ['regen', 'slow', 'thorns', 'swift', 'rage'],
+    boss: ['twin', 'thorns', 'rage', 'regen']
+  };
+
+  /* 试炼（替代旧 3 副本）：真实战斗 + S–D 评级 */
+  D.CHALLENGES = [
+    { key: 'dps', name: '限时爆发', glyph: '爆', color: '#f0652f', mode: 'dps', dur: 60, max: 2, recoverSec: 3 * 3600,
+      desc: '60 秒内对训练桩打出尽可能高的伤害', rule: '60 秒 · 全技能 + 灯焰爆发' },
+    { key: 'survive', name: '生存试炼', glyph: '守', color: '#3fae5a', mode: 'survive', dur: 45, max: 2, recoverSec: 3 * 3600,
+      desc: '在持续增援的敌群中撑过 45 秒（击杀不回血）', rule: '45 秒 · 场上最多 5 只' },
+    { key: 'bossrush', name: '首领连战', glyph: '王', color: '#9b59f5', mode: 'bossrush', dur: 180, max: 2, recoverSec: 4 * 3600,
+      desc: '连续击败 3 个首领，期间不回复生命', rule: '3 连首领 · 不回复' },
+    { key: 'restrict', name: '限制试炼', glyph: '限', color: '#3b8cff', mode: 'restrict', dur: 120, max: 2, recoverSec: 4 * 3600,
+      desc: '在今日限制下击败首领（禁技 / 禁爆发 / 禁符文每日轮换）', rule: '每日限制 · 单个首领' }
+  ];
+  D.CHALLENGE_BY_KEY = {};
+  D.CHALLENGES.forEach(function (c) { D.CHALLENGE_BY_KEY[c.key] = c; });
+  D.CH_RESTRICTIONS = [
+    { key: 'noskill', name: '禁技', desc: '技能槽全部失效，只能普攻与灯焰爆发' },
+    { key: 'noburst', name: '禁爆发', desc: '灯焰爆发不可用' },
+    { key: 'norune',  name: '禁符文', desc: '符文不生效（属性按无符文计算）' }
+  ];
+  D.CH_RESTRICTION_BY_KEY = {};
+  D.CH_RESTRICTIONS.forEach(function (r) { D.CH_RESTRICTION_BY_KEY[r.key] = r; });
+  D.CH_TIER_ORDER = ['D', 'C', 'B', 'A', 'S'];
+  D.CH_TIER_COLOR = { S: '#ff9419', A: '#9b59f5', B: '#3b8cff', C: '#3fae5a', D: '#9aa4b2' };
+  D.CH_TIER_MULT = { S: 1, A: 0.75, B: 0.5, C: 0.25, D: 0 };
+  D.CH_GEAR_TIER = { S: 4, A: 3, B: 2, C: 1, D: 0 };
+  D.CH_BOSS = { bossrush: { hpMul: 0.8, atkMul: 0.85, count: 3 }, restrict: { hpMul: 1, atkMul: 1, count: 1 } };
+  D.CH_SURVIVE = { maxAlive: 5, spawnEvery: 1.5, firstSpawn: 0.8 };
+  D.CH_DPS = { dummyHp: 1e15, dummyX: 150, dummyScale: 1.25 };
+  /* 限时爆发评级：score / (入场战力 × 60 / 2.3) 的阈值（实施时用 playtest 校准） */
+  D.CH_DPS_TIER = { S: 1.15, A: 1.0, B: 0.85, C: 0.65 };
+  D.CH_BOSS_HP_CAP = 0; /* 预留 */
+
   /* 同伴：共 4 只，首次击败对应关卡的 BOSS 解锁，可上阵 2 只 */
   D.COMPANIONS = [
     { key: 'miner',  name: '矿工菇', desc: '金币获取 +20%',           mods: { goldMul: 1.2 },                  unlockStage: 5,  unlockShort: '第 5 关 BOSS' },
@@ -273,17 +334,7 @@
     skillScale: 0.84
   };
 
-  /* ================= M3：副本 / 矿山 / 庄园 / 成就 ================= */
-  D.DUNGEONS = [
-    { key: 'gold',  name: '金币副本',   glyph: '金', color: '#f5a623', reqMul: 0.75, recoverSec: 2 * 3600, max: 3, desc: '金币' },
-    { key: 'gear',  name: '装备副本',   glyph: '装', color: '#9b59f5', reqMul: 0.85, recoverSec: 2 * 3600, max: 3, desc: '开出 3 件保底稀有以上装备' },
-    { key: 'skill', name: '技能书副本', glyph: '技', color: '#3b8cff', reqMul: 0.95, recoverSec: 3 * 3600, max: 3, desc: '技能书（升级职业技能）' }
-  ];
-  D.DUNGEON_BY_KEY = {};
-  D.DUNGEONS.forEach(function (d) { D.DUNGEON_BY_KEY[d.key] = d; });
-  D.DUNGEON_GEAR_DROPS = 3;
-  D.DUNGEON_GEAR_MIN_RAR = 2;
-
+  /* ================= M3：矿山 / 庄园 / 成就（副本 v1.8 起由试炼替代） ================= */
   D.MINE = { picksMax: 30, pickRecoverSec: 180, digsPerLayer: 8, critChance: 0.12, critMul: 2.5 };
   D.MINE_TECH = [
     { key: 'atk',  name: '攻击强化', desc: '攻击 +3% / 级',   per: 0.03, costBase: 20, costGrow: 1.45 },
@@ -340,7 +391,10 @@
     { id: 'partner8', name: '伙伴满堂 II', desc: '解锁全部 8 只同伴',              reward: { books: 2, ore: 60 },   check: function (s) { return !!(s.companions && s.companions.unlocked.length >= 8); } },
     { id: 'team3',    name: '三人同行',   desc: '同时上阵 3 只同伴',               reward: { gold: 800 },           check: function (s) { return !!(s.companions && s.companions.team.length >= 3); } },
     { id: 'bag96',    name: '满载而归',   desc: '背包扩容到 96 格',                reward: { books: 2 },            check: function (s) { return !!(s.bag && s.bag.cap >= 2); } },
-    { id: 'bagLock10', name: '守财奴',    desc: '背包内锁定 10 件装备',            reward: { ore: 100 },            check: function (s) { return !!(s.bag && s.bag.items && s.bag.items.filter(function (i) { return i.lock; }).length >= 10); } }
+    { id: 'bagLock10', name: '守财奴',    desc: '背包内锁定 10 件装备',            reward: { ore: 100 },            check: function (s) { return !!(s.bag && s.bag.items && s.bag.items.filter(function (i) { return i.lock; }).length >= 10); } },
+    /* ===== v1.8 新增 2 项（30 → 32） ===== */
+    { id: 'chS',      name: '试炼之星',   desc: '任意试炼获得 S 评级',             reward: { gold: 1000, ore: 50 },  check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.some(function (c) { return b[c.key] === 'S'; }); } },
+    { id: 'chAllS',   name: '全能试炼者', desc: '四项试炼全部获得 S 评级',         reward: { books: 3, ore: 150 },   check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.every(function (c) { return b[c.key] === 'S'; }); } }
   ];
 
   GG.data = D;

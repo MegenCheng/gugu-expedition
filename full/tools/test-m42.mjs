@@ -147,7 +147,7 @@ await click('#modalBody #mOk'); await sleep(220);
 ok((await ev(`document.getElementById('badgeAch').textContent`)) !== '', '成就角标显示可领取数量');
 await click('#btnAch'); await sleep(360);
 let ach = await js(`(function(){ var rows = Array.from(document.querySelectorAll('.ach-row')); var claim = rows.filter(function(r){ return r.querySelector('.ach-btn'); }).map(function(r){ return (r.querySelector('.ach-name')||{innerText:''}).innerText; }); return { title: modalTitle.textContent, total: rows.length, claim: claim, hasNew: ['烈焰齐鸣', '三人同行', '满载而归', '守财奴'].every(function(n){ return rows.some(function(r){ return r.textContent.indexOf(n) >= 0; }); }) }; })()`);
-ok(ach.title === '成就' && ach.total === 30 && ach.hasNew, '成就弹窗 30 项，含新成就', { total: ach.total, hasNew: ach.hasNew });
+ok(ach.title === '成就' && ach.total === 32 && ach.hasNew, '成就弹窗 32 项，含新成就', { total: ach.total, hasNew: ach.hasNew });
 ok(ach.claim.indexOf('烈焰齐鸣') >= 0 && ach.claim.indexOf('三人同行') >= 0 && ach.claim.indexOf('满载而归') >= 0 && ach.claim.indexOf('守财奴') >= 0, '新成就达成后可领取', ach.claim);
 await shot('m42-05-ach30.png');
 await click('#modalBody #mOk'); await sleep(220);
@@ -156,7 +156,7 @@ await click('#modalBody #mOk'); await sleep(220);
 await click('#btnSettings'); await sleep(340);
 let set1 = await js(`(function(){ return { title: modalTitle.textContent, music: document.getElementById('setMusic').textContent, saveMusic: GG.state.save.music, audioOn: GG.Audio.isMusicEnabled(), exp: document.getElementById('expArea').value.slice(0, 6), area: document.getElementById('impArea').getAttribute('placeholder') }; })()`);
 ok(set1.title === '设置' && set1.music === '已开启' && set1.saveMusic === true && set1.audioOn === true, '设置页音乐开关默认开启', set1);
-ok(set1.exp === 'GUGU5.' && set1.area.indexOf('GUGU5.') >= 0 && set1.area.indexOf('GUGU2.') >= 0 && set1.area.indexOf('GUGU4.') >= 0, '设置页导出 GUGU5.，导入提示兼容旧码', set1);
+ok(set1.exp === 'GUGU6.' && set1.area.indexOf('GUGU6.') >= 0 && set1.area.indexOf('GUGU2.') >= 0 && set1.area.indexOf('GUGU4.') >= 0 && set1.area.indexOf('GUGU5.') >= 0, '设置页导出 GUGU6.，导入提示兼容旧码（GUGU2–5）', set1);
 await click('#setMusic'); await sleep(220);
 let set2 = await js(`(function(){ return { text: document.getElementById('setMusic').textContent, saveMusic: GG.state.save.music, audioOn: GG.Audio.isMusicEnabled(), persisted: JSON.parse(localStorage.getItem('${KEY}')).music }; })()`);
 ok(set2.text === '已关闭' && set2.saveMusic === false && set2.audioOn === false && set2.persisted === false, '关闭音乐：开关/存档/音频立即生效并落盘', set2);
@@ -178,7 +178,7 @@ ok(m1 === 'tower' && m2 === 'boss' && m3 === 'battle' && m4 === 'title', '音乐
 
 /* 持久化检查 */
 const persisted = await js(`(function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { v: s.v, cap: s.bag.cap, runes: s.runes, music: s.music, companions: s.companions.unlocked.length, ach: Object.keys(s.ach || {}).length }; })()`);
-ok(persisted.v === 5 && persisted.cap === 2 && persisted.runes.join('|') === 'greed|tough|bulwark' && persisted.music === true && persisted.companions === 8, 'M4.2 字段已落盘 v5', persisted);
+ok(persisted.v === 6 && persisted.cap === 2 && persisted.runes.join('|') === 'greed|tough|bulwark' && persisted.music === true && persisted.companions === 8, 'M4.2 字段已落盘 v6', persisted);
 
 /* ================= 5) 低进度档：符文未解锁置灰 ================= */
 const E = L.newSave(Date.now());

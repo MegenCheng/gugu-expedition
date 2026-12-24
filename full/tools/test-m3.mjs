@@ -1,4 +1,4 @@
-// M3 功能端到端测试：副本 / 矿山 / 庄园 / 成就 / 技能升级 / 导航角标 / 持久化
+// M3 功能端到端测试：试炼（v1.8 替代副本）/ 矿山 / 庄园 / 成就 / 技能升级 / 导航角标 / 持久化
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
@@ -47,7 +47,7 @@ async function ev(expr) { const r = await send('Runtime.evaluate', { expression:
 async function js(expr) { return JSON.parse(await ev('JSON.stringify(' + expr + ')')); }
 async function click(sel) { await ev(`(function(){ var el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('missing ${sel.replace(/'/g, '')}'); el.click(); })()`); }
 async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(path.join(OUT, name), Buffer.from(r.data, 'base64')); }
-async function snap() { return await js(`(function(){ var s = GG.state.save; return { stage: s.stage, gold: s.gold, power: GG.state.power, books: s.books, skillLv: s.skillLv, dg: { gold: s.dungeons.gold.n, gear: s.dungeons.gear.n, skill: s.dungeons.skill.n }, picks: s.mine.picks, ore: s.mine.ore, depth: s.mine.depth, tech: s.mine.tech, plots: s.manor.plots.map(function(p){return p.crop;}), life: s.life, ach: Object.keys(s.ach||{}).length, modal: !document.getElementById('modal').classList.contains('hidden'), title: document.getElementById('modalTitle').textContent, bagN: GG.L.bagItems(s).length, badges: { dg: badgeDungeon.textContent, mine: badgeMine.textContent, manor: badgeManor.textContent, ach: badgeAch.textContent } }; })()`); }
+async function snap() { return await js(`(function(){ var s = GG.state.save; return { stage: s.stage, gold: s.gold, power: GG.state.power, books: s.books, skillLv: s.skillLv, ch: { dps: s.challenges.dps.n, survive: s.challenges.survive.n, bossrush: s.challenges.bossrush.n, restrict: s.challenges.restrict.n }, chBest: s.chBest, chSlot: s.chSlot, inCh: !!(GG.Battle.state.challenge), picks: s.mine.picks, ore: s.mine.ore, depth: s.mine.depth, tech: s.mine.tech, plots: s.manor.plots.map(function(p){return p.crop;}), life: s.life, ach: Object.keys(s.ach||{}).length, modal: !document.getElementById('modal').classList.contains('hidden'), title: document.getElementById('modalTitle').textContent, bagN: GG.L.bagItems(s).length, badges: { dg: badgeDungeon.textContent, mine: badgeMine.textContent, manor: badgeManor.textContent, ach: badgeAch.textContent } }; })()`); }
 
 await send('Page.enable'); await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -66,35 +66,47 @@ console.log('[0] 首屏:', JSON.stringify(layout));
 ok(layout.nav && layout.navBtns === 5 && layout.overflow.length === 0, '导航栏 5 个按钮（含背包）、无溢出');
 let st0 = await snap();
 const seedClaim = D.ACHIEVEMENTS.filter(a => L.achStatus(s, a) === 'claim').length;
-ok(st0.badges.dg === '9' && st0.badges.mine === '30' && st0.badges.ach === String(seedClaim), '初始角标: 副本9/矿山30/成就' + seedClaim, st0.badges);
+ok(st0.badges.dg === '8' && st0.badges.mine === '30' && st0.badges.ach === String(seedClaim), '初始角标: 试炼8（4 项×2 次）/矿山30/成就' + seedClaim, st0.badges);
 await shot('m3-01-nav.png');
 
-// 1) 副本
+// 1) 副本 → v1.8 试炼（4 类真实战斗 + S–D 评级）
 await click('#btnDungeon'); await sleep(350);
 let st = await snap();
-ok(st.modal && st.title === '副本' && await ev(`document.querySelectorAll('.dg-card').length`) === 3, '副本弹窗含 3 个副本');
+ok(st.modal && st.title === '试炼' && await ev(`document.querySelectorAll('.dg-card').length`) === 4, '试炼弹窗含 4 张卡片');
+ok(await ev(`document.querySelectorAll('[data-ch]').length`) === 4 && await ev(`document.querySelectorAll('[data-chslot]').length`) === 6, '4 个挑战按钮 + 首领连战 6 个部位选择');
 await shot('m3-02-dungeon.png');
-const gold0 = st.gold;
-await click('[data-dg="gold"]'); await sleep(250);
+const stage0 = st.stage, kills0 = await ev(`GG.state.save.kills`);
+await click('[data-ch="dps"]'); await sleep(400);
 st = await snap();
-const banner1 = await ev(`(document.querySelector('.res-banner')||{}).innerText || ''`);
-ok(st.dg.gold === 2 && st.gold > gold0 && st.life.dungeon === 1 && banner1.indexOf('金币') >= 0, '金币副本：次数 3→2、金币增加、累计次数+1', { dg: st.dg, gold0, gold: st.gold, banner1 });
-const pw0 = st.power, equip0 = await ev(`JSON.stringify(Object.values(GG.state.save.equipped).map(function(i){return i.rar+'-'+i.ilvl;}))`);
-await click('[data-dg="gear"]'); await sleep(250);
+const hud0 = await js(`(function(){ var b=GG.Battle.state; return { label: stageLabel.textContent, cnt: stageCount.textContent, quit: !btnQuit.classList.contains('hidden'), affix: stageAffix.innerText, score: chScore.innerText, scoreShown: !chScore.classList.contains('hidden'), mode: b.challenge && b.challenge.mode, dummy: b.enemies.filter(function(e){return e.dummy;}).length, modal: !document.getElementById('modal').classList.contains('hidden') }; })()`);
+ok(st.inCh && st.ch.dps === 1 && hud0.mode === 'dps' && hud0.dummy === 1 && !hud0.modal, '进入限时爆发：次数 2→1、生成 1 个训练桩', hud0);
+ok(hud0.label === '限时爆发' && hud0.quit && hud0.scoreShown && hud0.score.indexOf('伤害') >= 0, '试炼 HUD：名称/剩余秒/计分估算/放弃键', hud0);
+// 试炼中导航被屏蔽
+await click('#btnMine'); await sleep(200);
+const navBlock = await js(`({ toast: document.getElementById('toast').textContent, shown: document.getElementById('toast').classList.contains('show'), modal: !document.getElementById('modal').classList.contains('hidden') })`);
+ok(navBlock.shown && navBlock.toast.indexOf('试炼进行中') >= 0 && !navBlock.modal, '试炼中导航被屏蔽并提示', navBlock);
+await sleep(700);
+await shot('m3-03-challenge-dps.png');
+// 放弃：D 级、回到主线原进度
+await click('#btnQuit'); await sleep(400);
 st = await snap();
-ok(st.dg.gear === 2 && (st.power !== pw0 || st.gold > gold0 || st.bagN > 0) && st.life.dungeon === 2, '装备副本：次数-1、开出 3 件（换上/进背包/分解）', { dg: st.dg, dp: st.power - pw0, bag: st.bagN });
-const books0 = st.books;
-await click('[data-dg="skill"]'); await sleep(250);
+const res0 = await js(`(function(){ var r=GG.Battle.state.challengeResult; return { title: document.getElementById('modalTitle').textContent, rank: (document.querySelector('.ch-rank.big')||{}).textContent || '', rows: (document.querySelector('.ch-result-rows')||{}).innerText || '', sub: (document.querySelector('.ch-result-sub')||{}).innerText || '', inCh: !!(GG.Battle.state.challenge), reason: r && r.reason, tier: r && r.tier, life: GG.state.save.life.dungeon, best: GG.state.save.chBest.dps }; })()`);
+ok(!st.inCh && res0.title === '试炼结算' && res0.rank === 'D' && res0.reason === 'quit' && res0.tier === 'D', '放弃试炼：D 级结算弹窗、退出试炼', res0);
+ok(res0.sub.indexOf('已放弃') >= 0 && res0.rows.indexOf('未获得奖励') >= 0 && st.stage === stage0 && st.life.dungeon === 1 && res0.best === 'D', '放弃：不计奖励、主线关卡不变、最佳 D', { sub: res0.sub, rows: res0.rows, stage: st.stage, life: st.life.dungeon, best: res0.best });
+await shot('m3-04-challenge-result.png');
+await click('#modalBody #mOk'); await sleep(250);
+// 次数耗尽 → 按钮禁用 + 恢复倒计时
+await ev(`GG.state.save.challenges.dps.n = 0; GG.UI.renderAll();`);
+await click('#btnDungeon'); await sleep(350);
 st = await snap();
-ok(st.dg.skill === 2 && st.books === books0 + (2 + Math.floor(26 / 25)) && st.life.dungeon === 3, '技能书副本：技能书 +3', { books0, books: st.books });
-await shot('m3-03-dungeon-result.png');
-// 耗尽金币副本次数 → 按钮禁用
-for (let i = 0; i < 3; i++) { await ev(`(function(){ var b=document.querySelector('[data-dg="gold"]'); if (b && !b.disabled) b.click(); })()`); await sleep(150); }
-st = await snap();
-ok(st.dg.gold === 0 && await ev(`document.querySelector('[data-dg="gold"]').disabled`) === true, '次数耗尽后按钮禁用为恢复中');
-await sleep(600);
-const dgSub = await ev(`document.getElementById('dgSub_gold').innerText`);
-ok(dgSub.indexOf('下次恢复') >= 0, '无次数时显示恢复倒计时：' + dgSub);
+ok(st.ch.dps === 0 && await ev(`document.querySelector('[data-ch="dps"]').disabled`) === true, '次数耗尽后按钮禁用为恢复中');
+await sleep(700);
+const chSub = await ev(`document.getElementById('chSub_dps').innerText`);
+ok(chSub.indexOf('下次恢复') >= 0, '无次数时显示恢复倒计时：' + chSub);
+// 限制试炼卡片显示今日限制
+const todayTxt = await ev(`document.querySelector('[data-chcard="restrict"] .ch-today').innerText`);
+const rrNow = L.challengeRestriction(Date.now());
+ok(todayTxt.indexOf(rrNow.name) >= 0, '限制试炼卡片显示今日限制：' + todayTxt);
 await click('#modalBody #mOk'); await sleep(200);
 
 // 2) 矿山
@@ -199,9 +211,9 @@ await click('#modalBody #mOk'); await sleep(200);
 
 // 6) 持久化
 await sleep(2300);
-const saved = await js(`(function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { level: s.level, books: s.books, skillLv: s.skillLv, ore: s.mine.ore, depth: s.mine.depth, techAtk: s.mine.tech.atk, dgGold: s.dungeons.gold.n, plots: s.manor.plots.map(function(p){return p.crop;}), ach: Object.keys(s.ach||{}).length, life: s.life, flags: s.flags }; })()`);
+const saved = await js(`(function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { level: s.level, books: s.books, skillLv: s.skillLv, ore: s.mine.ore, depth: s.mine.depth, techAtk: s.mine.tech.atk, chDps: s.challenges.dps.n, chBest: s.chBest, chSlot: s.chSlot, plots: s.manor.plots.map(function(p){return p.crop;}), ach: Object.keys(s.ach||{}).length, life: s.life, flags: s.flags }; })()`);
 const cur = await snap();
-ok(saved.skillLv === cur.skillLv && saved.books === cur.books && saved.ore === cur.ore && saved.depth === cur.depth && saved.techAtk === cur.tech.atk && saved.ach === cur.ach, 'M3 字段已自动落盘', saved);
+ok(saved.skillLv === cur.skillLv && saved.books === cur.books && saved.ore === cur.ore && saved.depth === cur.depth && saved.techAtk === cur.tech.atk && saved.ach === cur.ach && saved.chDps === cur.ch.dps && saved.chBest.dps === 'D' && saved.chSlot === 'weapon', 'M3 字段与试炼字段已自动落盘', saved);
 
 // 7) 三档视口溢出
 for (const [w, h, name] of [[320, 568, 'm3-14-small.png'], [1280, 860, 'm3-15-desktop.png']]) {

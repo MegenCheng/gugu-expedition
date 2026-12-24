@@ -248,7 +248,7 @@ ok((await ev(`GG.state.save.bag.autoSalvage`)) === 1, '自动分解线切回默�
 await click('#modalBody #mOk'); await sleep(220);
 await click('#btnSettings'); await sleep(320);
 const code = await ev(`document.getElementById('expArea').value`);
-ok(code.indexOf('GUGU5.') === 0, '导出码前缀为 GUGU5.', code.slice(0, 8));
+ok(code.indexOf('GUGU6.') === 0, '导出码前缀为 GUGU6.', code.slice(0, 8));
 await ev(`(function(){ var s = GG.state.save; s.bag.items = []; s.skills = ['smash','','']; s.slotEnh.weapon = 1; GG.UI.renderAll(); })()`);
 await ev(`(function(){ document.getElementById('impArea').value = ${JSON.stringify(code)}; })()`);
 await click('#btnImport'); await sleep(500);

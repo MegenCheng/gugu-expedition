@@ -1,4 +1,4 @@
-// v1.7 端到端测试：灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设 / 存档 v5
+// v1.7 端到端测试：灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设（v1.8 起存档 v6 / GUGU6）
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
@@ -91,7 +91,7 @@ const charge1 = await js(`(function(){
   var afterHit = h.rage;
   /* 击杀：低血敌人 */
   var e2 = Object.assign({}, e, { x: h.x + 50, hp: 1, maxHp: 1 });
-  B.enemies = [e2]; B.spawnIdx = 6; GG.state.save.kills = 0;
+  B.enemies = [e2]; B.spawnIdx = 1; GG.state.save.kills = 0;
   h.rage = 0; h.skillTimers = [99, 99, 99]; h.castLock = 99; h.atkTimer = 0;
   for (var j = 0; j < 30 && !e2.dead; j++) GG.Battle.update(0.05);
   var afterKill = h.rage;
@@ -165,7 +165,7 @@ const d2 = t1 - t0;
 ok(d1 > 0.4 && d2 > d1 * 1.5 && d2 < d1 * 2.7, '2x 只加速战斗时钟（1x=' + d1.toFixed(2) + 's/s，2x=' + d2.toFixed(2) + 's/s）', { d1, d2 });
 await reload();
 const persist = await js(`(function(){ var s = GG.state.save, b = document.getElementById('btnSpeed'); return { v: s.v, fast: s.fast, text: b.textContent, cls: b.classList.contains('on') }; })()`);
-ok(persist.v === 5 && persist.fast === true && persist.text === '2x' && persist.cls === true, '刷新后 2x 状态保留', persist);
+ok(persist.v === 6 && persist.fast === true && persist.text === '2x' && persist.cls === true, '刷新后 2x 状态保留', persist);
 await click('#btnSpeed'); await sleep(120);
 const off = await js(`(function(){ var s = GG.state.save, b = document.getElementById('btnSpeed'); return { fast: s.fast, text: b.textContent, toast: document.getElementById('toast').textContent }; })()`);
 ok(off.fast === false && off.text === '1x' && off.toast.indexOf('1x') >= 0, '切回 1x：状态与提示', off);
@@ -338,13 +338,13 @@ await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, devi
 /* 设置页版本 / 导出码 / 导入提示 */
 await click('#btnSettings'); await sleep(300);
 const setUi = await js(`(function(){ var a = document.getElementById('expArea'); var imp = document.getElementById('impArea'); var note = document.querySelector('.set-note'); return { exp: a.value.slice(0, 6), imp: imp.placeholder, note: note ? note.textContent : '' }; })()`);
-ok(setUi.exp === 'GUGU5.' && setUi.imp.indexOf('GUGU5.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v1.7.0') >= 0, '设置页：GUGU5 导出码 / 导入提示 / v1.7.0 文案', setUi);
+ok(setUi.exp === 'GUGU6.' && setUi.imp.indexOf('GUGU6.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v1.8.0') >= 0, '设置页：GUGU6 导出码 / 导入提示 / v1.8.0 文案', setUi);
 await click('#mOk'); await sleep(220);
 
 /* 刷新后预设与存档字段保留 */
 await reload();
 const persisted = await js(`(function(){ var s = GG.state.save; return { v: s.v, p0: s.presets[0], p1: !!s.presets[1], protect: s.setProtect, nextUid: s.nextUid, uid: s.equipped.weapon.uid, bagUidOk: s.bag.items.every(function(it){ return it.uid > 0; }) }; })()`);
-ok(persisted.v === 5 && persisted.p0 === null && persisted.p1 === true && persisted.protect === true && persisted.nextUid > 0 && persisted.uid > 0 && persisted.bagUidOk, '刷新后：v5 存档、预设 2 保留、预设 1 已清空、保护开启、uid 齐全', persisted);
+ok(persisted.v === 6 && persisted.p0 === null && persisted.p1 === true && persisted.protect === true && persisted.nextUid > 0 && persisted.uid > 0 && persisted.bagUidOk, '刷新后：v6 存档、预设 2 保留、预设 1 已清空、保护开启、uid 齐全', persisted);
 
 /* ?art=0 回退下功能照常 */
 await send('Page.navigate', { url: URL + '?art=0' }); await sleep(950);

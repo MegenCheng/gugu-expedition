@@ -16,7 +16,8 @@
   }
   function S() { return GG.state; }
   function save() { return GG.state.save; }
-  function stats() { return GG.state.stats; }
+  function stats() { return B.overrideStats || GG.state.stats; } /* v1.8：限制试炼「禁符文」用覆盖属性 */
+  function realTime() { return Date.now(); } /* 供测试覆写（-1ms 时用内部计时） */
 
   var canvas = null, ctx = null;
   var V = { W: 360, H: 300, dpr: 1, scale: 1, groundY: 260 };
@@ -24,9 +25,11 @@
     enemies: [], shots: [], parts: [], nums: [], fx: [],
     spawnIdx: 0, spawnTimer: 0.6, phase: 'fight', phaseT: 0,
     shake: 0, banner: null, time: 0, heroDeaths: 0,
+    affix: null, challenge: null, overrideStats: null, challengeResult: null,   /* v1.8：当前关卡词缀 / 试炼状态 / 属性覆盖 / 待结算结果 */
     hero: { x: 64, hp: 100, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, castPose: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, lunge: 0, spin: 0, hurt: 0, dead: 0, rage: 0, rageAuto: 0 }
   };
   var burstGuard = false; /* 灯焰爆发结算期间不充能（防止击杀/伤害回充递归） */
+  var gen = 0; /* v1.8：战斗代次，resetAll() 递增；试炼收尾/切关后让残留循环立即退出 */
   function heroX() { return Math.max(50, 64 * V.scale); }
   /* 当前生效的自身增益（攻/速/吸血/减伤） */
   function liveBuff() { var b = B.hero.buff; return b && b.t > 0 ? b : null; }
@@ -43,6 +46,9 @@
   }
   function resetAll() {
     var h = B.hero, sv = save();
+    gen++;
+    B.challenge = null; B.overrideStats = null;
+    B.affix = L.stageAffix(sv.stage);
     h.hp = stats().hp; h.dead = 0; h.spin = 0; h.lunge = 0; h.hurt = 0; h.atkTimer = 0.3;
     h.skillTimers = [0.7, 1.3, 1.9]; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
     h.rage = 0; h.rageAuto = 0; burstGuard = false;
@@ -50,7 +56,9 @@
     B.spawnIdx = sv.kills; B.spawnTimer = 0.6; B.phase = 'fight'; B.phaseT = 0;
     B.banner = null; B.shake = 0; B.heroDeaths = 0;
     if (sv.kills === 0) {
-      showBanner(L.stageLabel(sv.stage), L.isChapterBossStage(sv.stage) ? '章节首领在最后等你' : (L.isBossStage(sv.stage) ? 'BOSS 在最后等你' : '自动战斗，清光小怪即可过关'), 1.9);
+      var sub = B.affix ? ('词缀·' + B.affix.name + '：' + B.affix.desc)
+        : (L.isChapterBossStage(sv.stage) ? '章节首领在最后等你' : (L.isBossStage(sv.stage) ? 'BOSS 在最后等你' : '自动战斗，清光小怪即可过关'));
+      showBanner(L.stageLabel(sv.stage), sub, B.affix ? 2.4 : 1.9);
     }
   }
   function reviveNow() {
@@ -73,7 +81,7 @@
   }
 
   /* ================= 战斗逻辑 ================= */
-  function enemySize(e) { return V.scale * (e.isChap ? 1.85 : e.isBoss ? 1.5 : e.kind === 6 ? 1.12 : e.kind === 5 ? 0.92 : 1); }
+  function enemySize(e) { return V.scale * (e.dummy ? D.CH_DPS.dummyScale : (e.isChap ? 1.85 : e.isBoss ? 1.5 : e.kind === 6 ? 1.12 : e.kind === 5 ? 0.92 : 1)); }
   function enemyCenterY(e) {
     var sz = enemySize(e);
     if (e.kind === 4) return V.groundY - 34 * sz + e.yJit * 0.3;
@@ -95,15 +103,20 @@
     }
     return best;
   }
+  function makeEnemy(d, opts) {
+    opts = opts || {};
+    return {
+      idx: opts.idx || 0, x: opts.x || 0, yJit: Math.random() * 6 - 3,
+      hp: d.maxHp, maxHp: d.maxHp, atk: d.atk, baseAtk: d.atk, isBoss: !!d.isBoss, isChap: !!d.isChapterBoss,
+      kind: d.kind, speed: d.speed, state: opts.state || 'walk', timer: opts.timer || 0, flash: 0, seed: Math.random() * TAU,
+      dead: false, deadT: 0, lunge: 0, enraged: false, enrageT: 0, gold: d.gold, exp: d.exp,
+      atkGap: d.atkGap || 1, surge: 0, burn: null,
+      dummy: !!opts.dummy, split: !!d.split, regenT: 0
+    };
+  }
   function spawnEnemy(idx) {
     var sv = save(), d = L.enemyFor(sv.stage, idx);
-    B.enemies.push({
-      idx: idx, x: V.W + 16 + Math.random() * 14, yJit: Math.random() * 6 - 3,
-      hp: d.maxHp, maxHp: d.maxHp, atk: d.atk, baseAtk: d.atk, isBoss: d.isBoss, isChap: d.isChapterBoss,
-      kind: d.kind, speed: d.speed, state: 'walk', timer: 0, flash: 0, seed: Math.random() * TAU,
-      dead: false, deadT: 0, lunge: 0, enraged: false, enrageT: 0, gold: d.gold, exp: d.exp,
-      atkGap: d.atkGap || 1, surge: 0, burn: null
-    });
+    B.enemies.push(makeEnemy(d, { idx: idx, x: V.W + 16 + Math.random() * 14 }));
   }
   function addNum(x, y, text, color, size, crit) {
     B.nums.push({ x: x + rand(-7, 7), y: y, text: text, color: color, size: size, t: 0, life: crit ? 0.85 : 0.68, crit: !!crit });
@@ -140,18 +153,80 @@
       A.sfx('hit');
       if (kind === 'skill' && B.fx.length < 44) B.fx.push({ kind: 'hit', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.24, color: '#fff0c8' });
     }
-    if (e.kind === 5 && kind !== 'burn') e.surge = 0.8; /* 幽灵菇：受击后短暂冲刺 */
+    if (e.kind === 5 && kind !== 'burn' && !e.dummy) e.surge = 0.8; /* 幽灵菇：受击后短暂冲刺 */
+    /* v1.8：限时爆发计分（普攻 / 技能 / 爆发 / 灼烧都算） */
+    if (B.challenge && B.challenge.mode === 'dps') B.challenge.score += final;
+    if (e.hp <= 0) { killEnemy(e); return final; }
+    /* v1.8 词缀·荆棘甲：受击（普攻/技能/爆发）且敌人存活 → 按 data.js reflectPct 反弹本次伤害（单次 ≤ 英雄最大生命 reflectCap，先扣护盾） */
+    if (B.affix && B.affix.key === 'thorns' && !e.dummy && (kind === 'hit' || kind === 'skill' || kind === 'burst')) {
+      reflectToHero(B.affix, final);
+      if (B.phase !== 'fight') return final;
+    }
+    /* v1.8 词缀·双生：BOSS 生命首次降到 ≤50%（且仍 >0）→ 分裂两只小 BOSS；一次打到 0 不分裂 */
+    if (e.isBoss && B.affix && B.affix.key === 'twin' && !e.split && e.hp > 0 && e.hp <= e.maxHp * (B.affix.splitAt || 0.5)) {
+      splitBoss(e, B.affix);
+      return final;
+    }
     if (e.isBoss && !e.enraged && e.hp <= e.maxHp * 0.5 && e.hp > 0) {
       e.enraged = true; e.enrageT = 0.5; e.atk = Math.round(e.baseAtk * 1.25);
       A.sfx('hurt'); B.shake = Math.max(B.shake, 6);
       if (GG.UI && GG.UI.showToast) GG.UI.showToast('BOSS 狂暴了！攻击力提升', 1700);
     }
-    if (e.hp <= 0) killEnemy(e);
     return final;
+  }
+
+  /* v1.8 词缀·荆棘甲反弹：独立结算，不经防御/减伤、不触发英雄反伤与任何回调；先扣护盾再扣血 */
+  function reflectToHero(af, final) {
+    var h = B.hero, st = stats();
+    if (B.phase !== 'fight' || h.dead) return;
+    var total = Math.max(1, Math.min(Math.round(final * (af.reflectPct || 0.04)), Math.round(st.hp * (af.reflectCap || 0.025))));
+    var rest = total, absorbed = 0;
+    if (h.shield > 0) {
+      absorbed = Math.min(h.shield, rest);
+      h.shield -= absorbed; rest -= absorbed;
+      if (h.shield <= 0) {
+        h.shield = 0; h.shieldT = 0;
+        if (B.fx.length < 44) B.fx.push({ kind: 'shieldbreak', x: h.x, y: V.groundY - 34 * V.scale, t: 0, dur: 0.4, color: '#8fd3ff' });
+      }
+    }
+    addNum(h.x, V.groundY - 60 * V.scale, '反伤 -' + fmt(total), '#ffb36b', 12, false);
+    if (absorbed > 0) puff(h.x, V.groundY - 44 * V.scale, '#8fd3ff', 3);
+    if (rest > 0) {
+      h.hp -= rest;
+      A.sfx('hurt');
+      B.shake = Math.max(B.shake, 2);
+    }
+    GG.state.dirty = true;
+    if (h.hp <= 0) { h.hp = 0; heroDie(); }
+  }
+
+  /* v1.8 词缀·双生：原 BOSS 标记死亡（不发奖励、kills+1 封顶），原地生成 2 只 35% 生命小 BOSS */
+  function splitBoss(e, af) {
+    var sv = save();
+    e.dead = true; e.deadT = 0.28; e.hp = 0;
+    sv.kills = Math.min(D.ENEMIES_PER_STAGE, sv.kills + 1);
+    puff(e.x, enemyCenterY(e), '#c79bff', 20);
+    var hpEach = Math.max(1, Math.round(e.maxHp * (af.splitHpPct || 0.35)));
+    var atkEach = Math.max(1, Math.round(e.baseAtk * (af.splitAtkMul || 0.75)));
+    var off = 34 * V.scale;
+    for (var i = 0; i < 2; i++) {
+      var d = {
+        maxHp: hpEach, atk: atkEach, isBoss: true, isChapterBoss: false, kind: 3, speed: 46,
+        atkGap: (e.atkGap || 1) * (af.splitGapMul || 1.1), gold: Math.round(e.gold / 2), exp: Math.round(e.exp / 2), split: true
+      };
+      var ne = makeEnemy(d, { idx: e.idx, x: clamp(e.x + (i === 0 ? -off : off), V.W * 0.25, V.W - 20), state: 'walk' });
+      ne.split = true; ne.enraged = false;
+      B.enemies.push(ne);
+    }
+    B.shake = Math.max(B.shake, 8);
+    showBanner('双生分裂！', 'BOSS 分裂成两只小 BOSS', 1.4);
+    A.sfx('enrage');
+    GG.state.dirty = true;
   }
 
   function killEnemy(e) {
     if (e.dead) return;
+    if (B.challenge) { challengeOnKill(e); return; }
     var sv = save(), st = stats(), h = B.hero;
     e.dead = true; e.deadT = 0.28; e.hp = 0;
     gainRage(D.BURST.gainKill);
@@ -188,9 +263,144 @@
   function nextStage() {
     var sv = save();
     B.phase = 'fight';
+    B.affix = L.stageAffix(sv.stage);
     B.spawnIdx = sv.kills; B.spawnTimer = 0.55; B.enemies = [];
-    if (L.isChapterBossStage(sv.stage)) showBanner('章节首领 来袭！', L.stageLabel(sv.stage), 1.8);
-    else if (L.isBossStage(sv.stage)) showBanner('BOSS 来袭！', L.stageLabel(sv.stage), 1.6);
+    if (L.isChapterBossStage(sv.stage)) showBanner('章节首领 来袭！', B.affix ? ('首领词缀·' + B.affix.name + '：' + B.affix.short) : L.stageLabel(sv.stage), 1.8);
+    else if (L.isBossStage(sv.stage)) showBanner('BOSS 来袭！', B.affix ? ('首领词缀·' + B.affix.name + '：' + B.affix.short) : L.stageLabel(sv.stage), 1.6);
+    else if (B.affix) showBanner(L.stageLabel(sv.stage), '词缀·' + B.affix.name + '：' + B.affix.desc, 1.7);
+  }
+
+  /* ================= v1.8：试炼状态机 ================= */
+  function challengeRestrictionNow() {
+    var r = L.challengeRestriction(realTime());
+    return r ? r.key : '';
+  }
+  function startChallenge(key) {
+    var def = L.challengeDef(key);
+    if (!def || B.challenge) return false;
+    var sv = save(), h = B.hero;
+    gen++;
+    B.challenge = null; B.overrideStats = null; B.affix = null;
+    B.enemies = []; B.shots = []; B.parts = []; B.nums = []; B.fx = [];
+    B.phase = 'fight'; B.phaseT = 0; B.banner = null; B.shake = 0; B.heroDeaths = 0;
+    h.dead = 0; h.spin = 0; h.lunge = 0; h.hurt = 0; h.atkTimer = 0.3;
+    h.skillTimers = [0.7, 1.3, 1.9]; h.castLock = 0; h.castPose = 0; h.shield = 0; h.shieldMax = 0; h.shieldT = 0; h.buff = null;
+    h.rage = 0; h.rageAuto = 0; burstGuard = false;
+    var restriction = '';
+    if (def.mode === 'restrict') {
+      restriction = challengeRestrictionNow();
+      if (restriction === 'norune') {
+        /* 禁符文：按无符文重算属性（覆盖 stats，不改存档里的符文配置） */
+        var trial = {}, k;
+        for (k in sv) if (Object.prototype.hasOwnProperty.call(sv, k)) trial[k] = sv[k];
+        trial.runes = [];
+        for (k = 0; k < D.RUNE_SLOTS_UNLOCK.length; k++) trial.runes.push('');
+        B.overrideStats = L.computeStats(trial);
+      }
+    }
+    h.hp = stats().hp;
+    B.challenge = {
+      key: key, mode: def.mode, restriction: restriction, t: 0, dur: def.dur,
+      score: 0, kills: 0, killed: false, time: realTime(), startedPower: Math.max(1, GG.state.power || L.power(stats())),
+      bossIdx: 0, nextT: 0, spawnT: def.mode === 'survive' ? D.CH_SURVIVE.firstSpawn : 0, state: 'fight'
+    };
+    if (def.mode === 'dps') {
+      var pd = { maxHp: D.CH_DPS.dummyHp, atk: 0, isBoss: false, kind: 0, speed: 0, atkGap: 1, gold: 0, exp: 0 };
+      var dummy = makeEnemy(pd, { idx: 0, x: heroX() + D.CH_DPS.dummyX * V.scale, dummy: true, state: 'cool', timer: 1e9 });
+      dummy.dummy = true;
+      B.enemies.push(dummy);
+      addNum(dummy.x, enemyCenterY(dummy) - 30 * enemySize(dummy), '训练桩', '#ffe08a', 13, false);
+    }
+    var sub = def.rule || def.desc;
+    if (def.mode === 'restrict') {
+      var rdef = D.CH_RESTRICTION_BY_KEY[restriction];
+      sub = '今日限制：' + (rdef ? rdef.name + ' — ' + rdef.desc : restriction);
+    }
+    showBanner(def.name, sub, 1.9);
+    return true;
+  }
+  function abandonChallenge() {
+    if (!B.challenge) return false;
+    finishChallenge('quit');
+    return true;
+  }
+  function challengeSpawnBoss(ch) {
+    var cnt = (D.CH_BOSS[ch.mode] && D.CH_BOSS[ch.mode].count) || 1;
+    var d = L.challengeEnemy(ch.key, save().stage, ch.bossIdx);
+    if (!d) return;
+    ch.bossIdx++;
+    B.enemies.push(makeEnemy(d, { idx: ch.bossIdx, x: V.W + 18 }));
+    if (ch.mode === 'bossrush') showBanner('首领 ' + ch.bossIdx + '/' + cnt, ch.bossIdx > 1 ? '不回复生命' : '挑战开始', 1.3);
+  }
+  function challengeOnKill(e) {
+    var ch = B.challenge;
+    if (!ch) return;
+    e.dead = true; e.deadT = 0.28; e.hp = 0;
+    gainRage(D.BURST.gainKill);
+    puff(e.x, enemyCenterY(e), enemyColor(e.kind), e.isBoss ? 24 : 9);
+    if (e.isBoss) { B.shake = Math.max(B.shake, e.isChap ? 12 : 8); A.sfx('crit'); }
+    if (ch.mode === 'survive') {
+      ch.kills++;
+    } else if (ch.mode === 'bossrush') {
+      ch.kills++;
+      var cnt = (D.CH_BOSS.bossrush && D.CH_BOSS.bossrush.count) || 3;
+      if (ch.kills >= cnt) { finishChallenge('kill'); return; }
+      ch.nextT = 1.0;
+    } else if (ch.mode === 'restrict') {
+      ch.kills++; ch.killed = true;
+      finishChallenge('kill');
+    }
+  }
+  function challengeTick(dt) {
+    var ch = B.challenge;
+    if (!ch) return;
+    var def = L.challengeDef(ch.key), sv = save();
+    ch.t += dt;
+    if (ch.mode === 'dps') {
+      if (ch.t >= ch.dur) finishChallenge('time');
+      return;
+    }
+    if (ch.mode === 'survive') {
+      if (ch.t >= ch.dur) { finishChallenge('time'); return; }
+      ch.spawnT -= dt;
+      if (ch.spawnT <= 0) {
+        ch.spawnT = D.CH_SURVIVE.spawnEvery;
+        if (aliveList().length < D.CH_SURVIVE.maxAlive) {
+          var d = L.challengeEnemy('survive', sv.stage, ch.bossIdx);
+          ch.bossIdx++;
+          if (d) B.enemies.push(makeEnemy(d, { idx: ch.bossIdx, x: V.W + 16 + Math.random() * 14 }));
+        }
+      }
+      return;
+    }
+    /* bossrush / restrict */
+    if (ch.t >= ch.dur) { finishChallenge('time'); return; }
+    var cnt = (D.CH_BOSS[ch.mode] && D.CH_BOSS[ch.mode].count) || 1;
+    if (ch.bossIdx < cnt) {
+      if (ch.nextT > 0) { ch.nextT -= dt; if (ch.nextT <= 0 && aliveList().length === 0) challengeSpawnBoss(ch); }
+      else if (ch.mode === 'restrict' || ch.bossIdx === 0) challengeSpawnBoss(ch);
+    }
+  }
+  function finishChallenge(reason) {
+    var ch = B.challenge;
+    if (!ch) return;
+    var h = B.hero, st = stats(), maxHp = Math.max(1, st.hp);
+    var hpPct = Math.max(0, Math.min(1, h.hp / maxHp));
+    var info;
+    if (ch.mode === 'dps') info = { score: ch.score, power: ch.startedPower };
+    else if (ch.mode === 'survive') info = { t: ch.t, hpPct: hpPct, done: reason === 'time' };
+    else if (ch.mode === 'bossrush') info = { kills: ch.kills, t: ch.t };
+    else info = { killed: !!ch.killed, t: ch.t };
+    var tier = reason === 'quit' ? 'D' : L.challengeTier(ch.key, info);
+    var result = {
+      key: ch.key, mode: ch.mode, tier: tier, score: Math.round(ch.score), t: ch.t, dur: ch.dur,
+      kills: ch.kills, hpPct: hpPct, reason: reason, restriction: ch.restriction
+    };
+    gen++;
+    B.challenge = null; B.overrideStats = null;
+    resetAll(); /* 恢复主线战斗（按 sv.kills 继续） */
+    B.challengeResult = result;
+    if (GG.onChallengeEnd) GG.onChallengeEnd(result);
   }
 
   function hurtHero(atk, enemy) {
@@ -232,6 +442,14 @@
   }
 
   function heroDie() {
+    if (B.challenge) {
+      /* v1.8 试炼：死亡立即结束（不走 1.6 秒复活） */
+      B.hero.shield = 0; B.hero.shieldMax = 0; B.hero.shieldT = 0; B.hero.buff = null; B.hero.castPose = 0;
+      A.sfx('die');
+      puff(B.hero.x, V.groundY - 22 * V.scale, '#ffffff', 13);
+      finishChallenge('dead');
+      return;
+    }
     B.phase = 'dead';
     B.hero.dead = 1.6;
     B.hero.shield = 0; B.hero.shieldMax = 0; B.hero.shieldT = 0; B.hero.buff = null; B.hero.castPose = 0;
@@ -245,6 +463,7 @@
   }
 
   function castSkill(sk) {
+    if (B.challenge && B.challenge.restriction === 'noskill') return false; /* v1.8 限制试炼：禁技 */
     var st = stats(), h = B.hero, i;
     var targets = [];
     if (sk.target === 'self') {
@@ -359,6 +578,7 @@
   function castBurst() {
     var h = B.hero, st = stats();
     if (B.phase !== 'fight' || h.dead) return false;
+    if (B.challenge && B.challenge.restriction === 'noburst') return false; /* v1.8 限制试炼：禁爆发 */
     if (!Array.isArray(h.skillTimers)) h.skillTimers = [0.7, 1.3, 1.9];
     var targets = aliveList();
     if (!targets.length) return false;
@@ -472,6 +692,7 @@
   function update(dt) {
     B.time += dt;
     var h = B.hero, st, sv = save(), i;
+    var g0 = gen;
     if (h.lunge > 0) h.lunge = Math.max(0, h.lunge - dt);
     if (h.castPose > 0) h.castPose = Math.max(0, h.castPose - dt);
     if (h.spin > 0) h.spin = Math.max(0, h.spin - dt);
@@ -496,16 +717,23 @@
       return;
     }
 
+    /* v1.8 试炼：计时 / 生成 / 结束条件（结束后 resetAll 会推进 gen，本帧后续直接退出） */
+    if (B.challenge) {
+      challengeTick(dt);
+      if (gen !== g0) return;
+    }
+
     st = stats();
 
     /* 灯焰满槽：有存活敌人时计时，等待 autoDelay 秒未手动点击则自动释放；无敌人时暂停计时 */
-    if (h.rage >= D.BURST.max) {
+    if (h.rage >= D.BURST.max && !(B.challenge && B.challenge.restriction === 'noburst')) {
       var burstAlive = false;
       for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) { burstAlive = true; break; }
       if (burstAlive) {
         h.rageAuto = (h.rageAuto || 0) + dt;
         if (h.rageAuto >= D.BURST.autoDelay) {
           castBurst();
+          if (gen !== g0) return;
           if (B.phase !== 'fight') return;
         }
       }
@@ -513,6 +741,24 @@
 
     /* 符文回春 / 荆棘 6 件：每秒回复最大生命的一部分 */
     if (st.hpRegenPct > 0 && h.hp > 0) h.hp = Math.min(st.hp, h.hp + st.hp * st.hpRegenPct * dt);
+
+    /* v1.8 词缀·再生：每只存活敌人每 5 秒回复 2% 最大生命（不超过上限）；试炼无词缀 */
+    if (B.affix && B.affix.key === 'regen' && !B.challenge) {
+      for (i = 0; i < B.enemies.length; i++) {
+        var re = B.enemies[i];
+        if (re.dead) continue;
+        re.regenT += dt;
+        if (re.regenT >= (B.affix.regenEvery || 5)) {
+          re.regenT -= (B.affix.regenEvery || 5);
+          var healAmt = Math.min(re.maxHp - re.hp, Math.round(re.maxHp * (B.affix.regenPct || 0.02)));
+          if (healAmt > 0) {
+            re.hp += healAmt;
+            addNum(re.x + rand(-4, 4), enemyCenterY(re) - 20 * enemySize(re), '+' + fmt(healAmt), '#5ee08a', 12, false);
+            puff(re.x, enemyCenterY(re) - 8 * enemySize(re), '#8fe6a8', 3);
+          }
+        }
+      }
+    }
 
     /* 灼烧：每 0.5 秒结算一次（st.atk × ratio × 0.5），持续 4 秒、刷新不叠加 */
     for (i = B.enemies.length - 1; i >= 0; i--) {
@@ -522,34 +768,37 @@
       if (be0.burn.tick <= 0) {
         be0.burn.tick += 0.5;
         damageEnemy(be0, st.atk * be0.burn.ratio * 0.5, false, 'burn');
+        if (gen !== g0) return;
       }
       if (be0.burn && be0.burn.t <= 0) be0.burn = null;
       if (B.phase !== 'fight') return;
     }
 
-    /* 刷怪 */
-    B.spawnTimer -= dt;
-    if (B.spawnIdx < D.ENEMIES_PER_STAGE && B.spawnTimer <= 0) {
-      var last = null;
-      for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead && B.enemies[i].x > (last ? last.x : -1e9)) last = B.enemies[i];
-      if (!last || last.x < V.W - Math.max(44, V.W * 0.12)) { spawnEnemy(B.spawnIdx); B.spawnIdx++; B.spawnTimer = 0.7; }
-    }
+    /* 刷怪（试炼由 challengeTick 自己生成；主线按 sv.kills 推进） */
+    if (!B.challenge) {
+      B.spawnTimer -= dt;
+      if (B.spawnIdx < D.ENEMIES_PER_STAGE && B.spawnTimer <= 0) {
+        var last = null;
+        for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead && B.enemies[i].x > (last ? last.x : -1e9)) last = B.enemies[i];
+        if (!last || last.x < V.W - Math.max(44, V.W * 0.12)) { spawnEnemy(B.spawnIdx); B.spawnIdx++; B.spawnTimer = 0.7; }
+      }
 
-    /* 兜底：本关 6 只已全部出完且场上无存活敌人却未触发通关（旧存档 / 异常状态）→ 直接结算通关 */
-    if (B.spawnIdx >= D.ENEMIES_PER_STAGE) {
-      var anyAlive = false;
-      for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) { anyAlive = true; break; }
-      if (!anyAlive) {
-        if (sv.kills < D.ENEMIES_PER_STAGE) sv.kills = D.ENEMIES_PER_STAGE;
-        stageClear();
-        return;
+      /* 兜底：本关 6 只已全部出完且场上无存活敌人却未触发通关（旧存档 / 异常状态）→ 直接结算通关 */
+      if (B.spawnIdx >= D.ENEMIES_PER_STAGE) {
+        var anyAlive = false;
+        for (i = 0; i < B.enemies.length; i++) if (!B.enemies[i].dead) { anyAlive = true; break; }
+        if (!anyAlive) {
+          if (sv.kills < D.ENEMIES_PER_STAGE) sv.kills = D.ENEMIES_PER_STAGE;
+          stageClear();
+          return;
+        }
       }
     }
 
-    /* 普通攻击 */
+    /* 普通攻击：攻速受「迟缓」词缀 ×0.85（与增益乘算） */
     var target = nearestEnemy(h.x);
     var bf0 = liveBuff();
-    var spdNow = st.spd * (1 + (bf0 ? bf0.spd : 0));
+    var spdNow = st.spd * (1 + (bf0 ? bf0.spd : 0)) * ((B.affix && B.affix.key === 'slow' && !B.challenge) ? (B.affix.heroSpdMul || 0.85) : 1);
     h.atkTimer -= dt;
     if (target) {
       if (h.atkTimer <= 0) {
@@ -565,7 +814,7 @@
       if (h.skillTimers[i] > 0) h.skillTimers[i] = Math.max(0, h.skillTimers[i] - dt);
     }
     if (h.castLock > 0) h.castLock = Math.max(0, h.castLock - dt);
-    if (h.castLock <= 0) {
+    if (h.castLock <= 0 && !(B.challenge && B.challenge.restriction === 'noskill')) {
       var activeSkills = L.equippedSkills(sv);
       for (i = 0; i < activeSkills.length; i++) {
         var skSlot = activeSkills[i].slot, skDef = activeSkills[i].skill;
@@ -589,11 +838,13 @@
       if (d <= step + 12) {
         puff(tx, ty, s.crit ? '#ffd24a' : '#fff4d6', s.crit ? 6 : 3);
         var dealt = damageEnemy(t, s.dmg, s.crit, 'hit');
+        if (gen !== g0) return;
         var stNow = stats();
         var bfHit = liveBuff();
         var lsNow = stNow.lifesteal + (bfHit ? bfHit.lifesteal : 0);
         if (lsNow > 0 && dealt > 0) h.hp = Math.min(stNow.hp, h.hp + dealt * lsNow);
         B.shots.splice(i, 1);
+        if (gen !== g0) return;
       } else {
         s.x += dx / d * step; s.y += dy / d * step;
       }
@@ -601,6 +852,7 @@
     if (B.phase !== 'fight') return;
 
     updateEnemies(dt);
+    if (gen !== g0) return;
 
     for (i = B.enemies.length - 1; i >= 0; i--) {
       var de = B.enemies[i];
@@ -1046,6 +1298,7 @@
   }
 
   function enemyArtKey(e) {
+    if (e.dummy) return 'slime_green'; /* v1.8 限时爆发：训练桩复用现有贴图，尺寸由 enemySize ×1.25 */
     if (e.kind === 3) {
       var sv = (GG.state && GG.state.save) || null;
       return 'boss_' + (GG.Art ? GG.Art.bossForStage(sv ? sv.stage : 1) : 'slimeking');
@@ -1107,7 +1360,7 @@
       if (!artH) { if (e.kind === 4) drawBat(e, t, sz, e.x, by); else drawSlime(e, t, sz, e.x, by); }
       var bw = (e.isChap ? 74 : e.isBoss ? 62 : 40) * sz, bh = 5 * sz + 1;
       var barY = artH ? (by - artH - 10 * sz) : (by - (e.kind === 4 ? 58 : (e.isChap ? 58 : e.isBoss ? 50 : 34)) * sz);
-      drawHpBar(e.x, barY, bw, bh, e.hp / e.maxHp, e.enraged ? '#ff4d3d' : (e.isBoss ? '#ff7a3d' : '#ff5a4e'));
+      if (!e.dummy) drawHpBar(e.x, barY, bw, bh, e.hp / e.maxHp, e.enraged ? '#ff4d3d' : (e.isBoss ? '#ff7a3d' : '#ff5a4e')); /* 训练桩不画血条 */
     }
   }
 
@@ -1362,6 +1615,7 @@
   GG.Battle = {
     init: init, resize: resize, resetAll: resetAll, reviveNow: reviveNow, burst: castBurst,
     onStatsChanged: onStatsChanged, showBanner: showBanner, spawnFx: spawnFx, update: update, render: render,
+    startChallenge: startChallenge, abandonChallenge: abandonChallenge, finishChallenge: finishChallenge,
     state: B
   };
 })(typeof window !== 'undefined' ? window : globalThis);

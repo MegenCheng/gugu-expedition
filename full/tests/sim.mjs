@@ -28,6 +28,37 @@ save.oil = 30; save.oilTs = 0;
 let stats = L.computeStats(save), pw = L.power(stats);
 const hero = { hp: stats.hp, atkTimer: 0.3, skillTimers: [0.7, 1.3, 1.9], castLock: 0, shield: 0, shieldMax: 0, shieldT: 0, buff: null, dead: 0, rage: 0, rageAuto: 0 };
 const BURST_ON = process.env.BURST !== '0';
+const AFFIX_ON = process.env.AFFIX !== '0'; /* v1.8：AFFIX=0 关闭关卡词缀（对照基线） */
+if (process.env.AFFIX_TUNE) { const t = JSON.parse(process.env.AFFIX_TUNE); for (const k in t) Object.assign(D.STAGE_AFFIX[k], t[k]); } /* 调参实验用 */
+function affixNow() { return AFFIX_ON ? L.stageAffix(save.stage) : null; }
+function heroMaxHp() { return Math.max(1, stats.hp); }
+function reflectToHero(final) {
+  const af = affixNow();
+  if (!af || af.key !== 'thorns' || hero.dead > 0 || hero.hp <= 0) return;
+  const total = Math.max(1, Math.min(Math.round(final * (af.reflectPct || 0.04)), Math.round(heroMaxHp() * (af.reflectCap || 0.025))));
+  let rest = total;
+  if (hero.shield > 0) {
+    const ab = Math.min(hero.shield, rest);
+    hero.shield -= ab; rest -= ab;
+    if (hero.shield <= 0) { hero.shield = 0; hero.shieldT = 0; }
+  }
+  if (rest > 0) { hero.hp -= rest; if (hero.hp <= 0) { hero.hp = 0; hero.dead = 1.6; deaths++; } }
+}
+function splitBoss(e, af) {
+  e.dead = true; e.hp = 0;
+  save.kills = Math.min(D.ENEMIES_PER_STAGE, save.kills + 1);
+  const hpEach = Math.max(1, Math.round(e.maxHp * (af.splitHpPct || 0.35)));
+  const atkEach = Math.max(1, Math.round(e.baseAtk * (af.splitAtkMul || 0.75)));
+  for (let i = 0; i < 2; i++) {
+    enemies.push({
+      idx: e.idx, x: e.x + (i === 0 ? -34 : 34), hp: hpEach, maxHp: hpEach, atk: atkEach, baseAtk: atkEach,
+      isBoss: true, isChap: false, kind: 3, speed: 46, atkGap: (e.atkGap || 1) * (af.splitGapMul || 1.1),
+      surge: 0, burn: null, state: 'walk', timer: 0, dead: false, enraged: false, split: true, regenT: 0,
+      gold: Math.round(e.gold / 2), exp: Math.round(e.exp / 2)
+    });
+  }
+  if (save.kills >= D.ENEMIES_PER_STAGE && !enemies.some(x => !x.dead)) clearStage();
+}
 let burstGuard = false, burstCasts = 0;
 function gainRage(n) {
   if (!BURST_ON || burstGuard || hero.rage >= D.BURST.max) return;
@@ -47,7 +78,7 @@ function castBurstSim() {
     if (e.dead) continue;
     const crit = rng() < cc;
     const dmg = atkNow * D.BURST.mult * stats.skillDmg * (0.95 + rng() * 0.1) * (crit ? stats.critMult : 1) * (e.isBoss ? stats.bossDmg : 1);
-    total += dmgEnemy(e, dmg);
+    total += dmgEnemy(e, dmg, 'burst');
   }
   burstGuard = false;
   if (total > 0) {
@@ -184,17 +215,23 @@ function policy() {
 function alive() { return enemies.filter(e => !e.dead); }
 function nearest() { let b = null, bd = 1e9; for (const e of enemies) if (!e.dead) { const d = e.x - HERO_X; if (d < bd) { bd = d; b = e; } } return b; }
 function spawn() {
-  const d = L.enemyFor(save.stage, spawnIdx);
-  enemies.push({ idx: spawnIdx, x: W + 18, hp: d.maxHp, maxHp: d.maxHp, atk: d.atk, baseAtk: d.atk, isBoss: d.isBoss, isChap: d.isChapterBoss, kind: d.kind, speed: d.speed, atkGap: d.atkGap || 1, surge: 0, burn: null, state: 'walk', timer: 0, dead: false, enraged: false, gold: d.gold, exp: d.exp });
+  const d = L.enemyFor(save.stage, spawnIdx, { noAffix: !AFFIX_ON });
+  enemies.push({ idx: spawnIdx, x: W + 18, hp: d.maxHp, maxHp: d.maxHp, atk: d.atk, baseAtk: d.atk, isBoss: d.isBoss, isChap: d.isChapterBoss, kind: d.kind, speed: d.speed, atkGap: d.atkGap || 1, surge: 0, burn: null, state: 'walk', timer: 0, dead: false, enraged: false, split: !!d.split, regenT: 0, gold: d.gold, exp: d.exp });
   spawnIdx++;
 }
-function dmgEnemy(e, dmg) {
+function dmgEnemy(e, dmg, kind) {
   if (e.dead) return 0;
   const final = Math.max(1, Math.round(dmg));
   e.hp -= final;
   if (e.kind === 5) e.surge = 0.8;
+  if (e.hp <= 0) { kill(e); return final; }
+  /* v1.8 词缀·荆棘甲：受击（hit/skill/burst）且敌人存活 → 反弹 final×10%，单次 ≤ 英雄最大生命 5%，先扣护盾 */
+  if (kind === 'hit' || kind === 'skill' || kind === 'burst') reflectToHero(final);
+  if (hero.dead > 0) return final;
+  /* v1.8 词缀·双生：BOSS 首次 ≤50% 生命（仍 >0）→ 分裂两只；一次打到 0 不分裂（上面已直接击杀） */
+  const af = affixNow();
+  if (e.isBoss && af && af.key === 'twin' && !e.split && e.hp > 0 && e.hp <= e.maxHp * (af.splitAt || 0.5)) { splitBoss(e, af); return final; }
   if (e.isBoss && !e.enraged && e.hp <= e.maxHp * 0.5 && e.hp > 0) { e.enraged = true; e.atk = Math.round(e.baseAtk * 1.25); }
-  if (e.hp <= 0) kill(e);
   return final;
 }
 function kill(e) {
@@ -265,7 +302,7 @@ function castSkillSim(sk) {
     let mult = sk.mult || 0;
     if (sk.execute && e.hp / e.maxHp < sk.execute) mult *= 1.4;
     const dmg = atkNow * mult * stats.skillDmg * (0.95 + rng() * 0.1) * (crit ? stats.critMult : 1) * (e.isBoss ? stats.bossDmg : 1);
-    total += dmgEnemy(e, dmg);
+    total += dmgEnemy(e, dmg, 'skill');
   }
   if (sk.burn) for (const e of targets) if (!e.dead) e.burn = { ratio: sk.burn.ratio, t: sk.burn.dur, tick: 0.5 };
   if (sk.lifesteal && total > 0) hero.hp = Math.min(stats.hp, hero.hp + total * sk.lifesteal);
@@ -279,12 +316,25 @@ function tick(dt) {
   if (hero.buff) { hero.buff.t -= dt; if (hero.buff.t <= 0) hero.buff = null; }
   if (hero.shieldT > 0) { hero.shieldT -= dt; if (hero.shieldT <= 0) { hero.shieldT = 0; hero.shield = 0; } }
   if (stats.hpRegenPct > 0 && hero.hp > 0) hero.hp = Math.min(stats.hp, hero.hp + stats.hp * stats.hpRegenPct * dt);
+  /* v1.8 词缀·再生：存活敌人每 5 秒回复 2% 最大生命（不超过上限） */
+  const afReg = affixNow();
+  if (afReg && afReg.key === 'regen') {
+    for (const re of enemies) {
+      if (re.dead) continue;
+      re.regenT += dt;
+      if (re.regenT >= (afReg.regenEvery || 5)) {
+        re.regenT -= (afReg.regenEvery || 5);
+        const hv = Math.min(re.maxHp - re.hp, Math.round(re.maxHp * (afReg.regenPct || 0.02)));
+        if (hv > 0) re.hp += hv;
+      }
+    }
+  }
   /* 灼烧：每 0.5 秒一次，刷新不叠加 */
   const arrRef = enemies;
   for (const be of arrRef.slice()) {
     if (be.dead || !be.burn) continue;
     be.burn.t -= dt; be.burn.tick -= dt;
-    if (be.burn.tick <= 0) { be.burn.tick += 0.5; dmgEnemy(be, stats.atk * be.burn.ratio * 0.5); }
+    if (be.burn.tick <= 0) { be.burn.tick += 0.5; dmgEnemy(be, stats.atk * be.burn.ratio * 0.5, 'burn'); }
     if (be.burn && be.burn.t <= 0) be.burn = null;
     if (enemies !== arrRef) break;
   }
@@ -302,14 +352,15 @@ function tick(dt) {
     }
   }
   const bfA = buffNow();
-  const spdNow = stats.spd * (1 + (bfA ? bfA.spd : 0));
+  const afNow = affixNow();
+  const spdNow = stats.spd * (1 + (bfA ? bfA.spd : 0)) * ((afNow && afNow.key === 'slow') ? (afNow.heroSpdMul || 0.85) : 1);
   hero.atkTimer -= dt;
   if (t && hero.atkTimer <= 0) {
     hero.atkTimer = 1 / Math.max(0.1, spdNow);
     const crit = rng() < critChanceNow();
     const atkNow = stats.atk * (1 + (bfA ? bfA.atk : 0));
     const dmg = atkNow * (0.92 + rng() * 0.16) * (crit ? stats.critMult : 1) * (t.isBoss ? stats.bossDmg : 1);
-    const dealt = dmgEnemy(t, dmg);
+    const dealt = dmgEnemy(t, dmg, 'hit');
     gainRage(D.BURST.gainHit);
     const lsNow = stats.lifesteal + (bfA ? bfA.lifesteal : 0);
     if (lsNow > 0 && dealt > 0) hero.hp = Math.min(stats.hp, hero.hp + dealt * lsNow);
@@ -354,7 +405,7 @@ function tick(dt) {
           if (hero.shield <= 0) { hero.shield = 0; hero.shieldT = 0; }
         }
         hero.hp -= dmg;
-        if (stats.thorns > 0 && !e.dead) dmgEnemy(e, e.baseAtk * stats.thorns);
+        if (stats.thorns > 0 && !e.dead) dmgEnemy(e, e.baseAtk * stats.thorns, 'thorns');
         if (hero.hp <= 0) { hero.hp = 0; hero.dead = 1.6; deaths++; return; }
       }
     } else {

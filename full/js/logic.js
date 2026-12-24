@@ -57,7 +57,7 @@
     for (i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) return i + 1; }
     return 1;
   }
-  function rollDrop(lampLv, pity, rng, minRar) {
+  function rollDrop(lampLv, pity, rng, minRar, slotKey) {
     rng = rng || Math.random;
     lampLv = clamp(Math.floor(lampLv || 1), 1, 999);
     pity = Math.max(0, Math.floor(pity || 0));
@@ -65,7 +65,8 @@
     if (minRar) rar = Math.max(rar, clamp(Math.floor(minRar), 0, D.RARITIES.length - 1));
     if (pity + 1 >= D.PITY_MAX) rar = Math.max(rar, 3);
     var newPity = rar >= 3 ? 0 : pity + 1;
-    var slot = D.SLOTS[Math.floor(rng() * D.SLOTS.length)];
+    /* v1.8：指定部位（试炼奖励）；未指定时均匀随机 */
+    var slot = (slotKey && D.SLOT_BY_KEY[slotKey]) ? D.SLOT_BY_KEY[slotKey] : D.SLOTS[Math.floor(rng() * D.SLOTS.length)];
     var item = { slot: slot.key, rar: rar, ilvl: lampLv, set: 0, affixes: [], lock: 0 };
     if (rar >= 2 && rng() < D.SET_CHANCE) item.set = rollSetId(rng);
     var n = D.RARITIES[rar].affixes;
@@ -323,7 +324,28 @@
     return Math.floor(Math.min(elapsedSec, D.OFFLINE_CAP_SEC) * offlineRate(stage));
   }
 
-  function enemyFor(stage, index) {
+  /* ================= v1.8：关卡词缀（确定性轮换，不占存档） ================= */
+  function affixPoolFor(stage, boss) {
+    if (stage > D.TOTAL_STORY_STAGES) return boss ? D.AFFIX_POOL_TOWER.boss : D.AFFIX_POOL_TOWER.normal;
+    var chap = Math.min(D.CHAPTERS, chapterOf(stage)) - 1;
+    var p = D.AFFIX_POOL[chap] || D.AFFIX_POOL[0];
+    return boss ? p.boss : p.normal;
+  }
+  function stageAffix(stage) {
+    stage = Math.max(1, Math.floor(Number(stage) || 1));
+    if (stage <= D.AFFIX_FREE_UNTIL) return null;
+    var boss = isBossStage(stage);
+    var pool = affixPoolFor(stage, boss), key;
+    if (stage > D.TOTAL_STORY_STAGES) {
+      key = pool[(stage - D.TOTAL_STORY_STAGES - 1) % pool.length];
+    } else {
+      var inChap = (stage - 1) % D.STAGES_PER_CHAPTER; /* 0..19 */
+      key = pool[boss ? (Math.floor(inChap / 5) % pool.length) : (inChap % pool.length)];
+    }
+    return key && D.STAGE_AFFIX[key] ? D.STAGE_AFFIX[key] : null;
+  }
+
+  function enemyFor(stage, index, opts) {
     var B = D.BAL;
     var boss = isBossStage(stage) && index === D.ENEMIES_PER_STAGE - 1;
     var chap = boss && isChapterBossStage(stage);
@@ -339,11 +361,93 @@
     var atkGap = 1, gold = killGold(stage, boss, chap);
     if (kind === 5) { hp *= 0.85; speed *= 1.2; }
     else if (kind === 6) { hp *= 1.5; atk *= 1.15; speed *= 0.75; gold = Math.round(gold * 1.15); atkGap = 1.2; }
+    /* v1.8：词缀只改 atk / speed / atkGap，maxHp 不变；opts.noAffix 可关词缀（模拟对照 / 测试） */
+    var af = (opts && opts.noAffix) ? null : stageAffix(stage);
+    if (af) {
+      if (af.enemyAtkMul) atk *= af.enemyAtkMul;
+      if (af.enemySpdMul) speed *= af.enemySpdMul;
+      if (af.enemyGapMul) atkGap *= af.enemyGapMul;
+    }
     return {
       isBoss: boss, isChapterBoss: !!chap, kind: kind, speed: speed, atkGap: atkGap,
       maxHp: Math.max(1, Math.round(hp)), atk: Math.max(1, Math.round(atk)),
       exp: expKill(stage, boss, chap), gold: gold
     };
+  }
+
+  /* ================= v1.8：试炼纯逻辑（评级 / 奖励 / 次数） ================= */
+  function challengeDef(key) { return D.CHALLENGE_BY_KEY[key] || null; }
+  function challengeRestriction(now) {
+    var day = Math.floor((now || Date.now()) / 86400000);
+    return D.CH_RESTRICTIONS[((day % D.CH_RESTRICTIONS.length) + D.CH_RESTRICTIONS.length) % D.CH_RESTRICTIONS.length];
+  }
+  /* 试炼敌人规格：dps 用训练桩（game.js 自建）；survive 用普通敌人模板（无词缀、无金币/经验）；bossrush/restrict 用普通 BOSS 模板（不吃章节倍率） */
+  function challengeEnemy(key, stage, i) {
+    var def = D.CHALLENGE_BY_KEY[key];
+    if (!def) return null;
+    if (def.mode === 'survive') {
+      var e = enemyFor(stage, (i || 0) % 5, { noAffix: true });
+      e.isBoss = false; e.isChapterBoss = false; e.gold = 0; e.exp = 0;
+      return e;
+    }
+    var B = D.BAL, st = Math.max(1, stage), cfg = D.CH_BOSS[def.mode] || { hpMul: 1, atkMul: 1 };
+    var hp = B.enemyHpBase * Math.pow(1 + B.enemyHpLin * (st - 1), B.enemyHpPow) * B.bossHpMul * cfg.hpMul;
+    var atk = B.enemyAtkBase * Math.pow(1 + B.enemyAtkLin * (st - 1), B.enemyAtkPow) * B.bossAtkMul * cfg.atkMul;
+    return {
+      isBoss: true, isChapterBoss: false, kind: 3, speed: 46, atkGap: 1,
+      maxHp: Math.max(1, Math.round(hp)), atk: Math.max(1, Math.round(atk)), exp: 0, gold: 0
+    };
+  }
+  /* 评级：info 字段见方案 §5；返回 'S'|'A'|'B'|'C'|'D' */
+  function challengeTier(key, info) {
+    info = info || {};
+    var def = D.CHALLENGE_BY_KEY[key];
+    if (!def) return 'D';
+    if (def.mode === 'dps') {
+      var pw = Math.max(1, Number(info.power) || 0);
+      var ratio = (Number(info.score) || 0) / (pw * def.dur / 2.3);
+      var t = D.CH_DPS_TIER;
+      return ratio >= t.S ? 'S' : ratio >= t.A ? 'A' : ratio >= t.B ? 'B' : ratio >= t.C ? 'C' : 'D';
+    }
+    if (def.mode === 'survive') {
+      var tt = Number(info.t) || 0, hpPct = Number(info.hpPct) || 0;
+      if (!info.done) return tt >= 30 ? 'C' : 'D';
+      return hpPct >= 0.6 ? 'S' : hpPct >= 0.35 ? 'A' : 'B';
+    }
+    if (def.mode === 'bossrush') {
+      var k = Math.floor(Number(info.kills) || 0), t2 = Number(info.t) || 0;
+      if (k >= (D.CH_BOSS.bossrush.count || 3)) return t2 <= 45 ? 'S' : t2 <= 75 ? 'A' : 'B';
+      return k >= 2 ? 'C' : 'D';
+    }
+    /* restrict */
+    if (!info.killed) return 'D';
+    var t3 = Number(info.t) || 0;
+    return t3 <= 25 ? 'S' : t3 <= 40 ? 'A' : t3 <= 60 ? 'B' : 'C';
+  }
+  function betterTier(a, b) {
+    var ia = D.CH_TIER_ORDER.indexOf(a), ib = D.CH_TIER_ORDER.indexOf(b);
+    return ia >= ib ? (a || '') : (b || '');
+  }
+  /* 奖励：{ gold, books, ore, gear }（gear 为装备件数，由界面走 resolveDrop 发放；D 级保底见方案 §5.5） */
+  function challengeReward(save, key, tier) {
+    var out = { gold: 0, books: 0, ore: 0, gear: 0 };
+    var def = D.CHALLENGE_BY_KEY[key];
+    if (!def || !D.CH_TIER_MULT.hasOwnProperty(tier)) return out;
+    var mul = D.CH_TIER_MULT[tier], stage = Math.max(1, Math.floor((save && save.stage) || 1));
+    var g = Math.round(stageClearGold(stage) * 8 * mul);
+    if (def.mode === 'dps') {
+      out.books = Math.round((2 + Math.floor(stage / 25)) * mul);
+    } else if (def.mode === 'survive') {
+      out.ore = Math.round((20 + Math.floor(stage * 0.6)) * mul);
+    } else if (def.mode === 'bossrush') {
+      out.gold = tier === 'D' ? Math.round(stageClearGold(stage)) : g; /* D 级保底 1 倍通关金币 */
+      out.gear = D.CH_GEAR_TIER[tier] || 0;
+    } else { /* restrict */
+      out.gold = g;
+      out.books = Math.round((1 + Math.floor(stage / 40)) * mul);
+      out.ore = Math.round((15 + Math.floor(stage / 2)) * mul);
+    }
+    return out;
   }
 
   /* ================= 职业与同伴 ================= */
@@ -911,7 +1015,7 @@
   function newSave(now) {
     now = now || Date.now();
     return {
-      v: 5, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
+      v: 6, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
       oil: D.OIL_START, oilTs: now,
       level: 1, exp: 0, cls: 'novice',
       equipped: { weapon: null, helmet: null, armor: null, boots: null, necklace: null, ring: null },
@@ -922,7 +1026,8 @@
       companions: { unlocked: [], team: [] },
       selected: 'weapon', cleared: 0, bestStage: 1,
       books: 0, skillLv: 1,
-      dungeons: { gold: { n: 3, ts: now }, gear: { n: 3, ts: now }, skill: { n: 3, ts: now } },
+      challenges: { dps: { n: 2, ts: now }, survive: { n: 2, ts: now }, bossrush: { n: 2, ts: now }, restrict: { n: 2, ts: now } },
+      chBest: { dps: '', survive: '', bossrush: '', restrict: '' }, chSlot: 'weapon',
       mine: { picks: D.MINE.picksMax, ts: now, ore: 0, depth: 1, digProgress: 0, tech: { atk: 0, hp: 0, def: 0, gold: 0 } },
       manor: { plots: [{ crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }, { crop: null, at: 0 }] },
       ach: {}, life: { harvest: 0, digs: 0, dungeon: 0 },
@@ -1029,14 +1134,22 @@
     /* ===== M3 字段（旧档缺省给初始值） ===== */
     s.books = Math.max(0, Math.floor(Number(raw.books) || 0));
     s.skillLv = clamp(Math.floor(Number(raw.skillLv) || 1), 1, D.SKILL_LV_MAX);
-    if (raw.dungeons && typeof raw.dungeons === 'object') {
-      D.DUNGEONS.forEach(function (d) {
-        var r = raw.dungeons[d.key];
+    /* v1.8：旧 dungeons 字段丢弃不折算；试炼次数/最佳/部位新字段清洗 */
+    if (raw.challenges && typeof raw.challenges === 'object') {
+      D.CHALLENGES.forEach(function (c) {
+        var r = raw.challenges[c.key];
         if (!r || typeof r !== 'object') return;
-        s.dungeons[d.key].n = clamp(Math.floor(Number(r.n) || 0), 0, d.max);
-        s.dungeons[d.key].ts = Number(r.ts) || now;
+        s.challenges[c.key].n = clamp(Math.floor(Number(r.n) || 0), 0, c.max);
+        s.challenges[c.key].ts = Number(r.ts) || now;
       });
     }
+    if (raw.chBest && typeof raw.chBest === 'object') {
+      D.CHALLENGES.forEach(function (c) {
+        var v = raw.chBest[c.key];
+        s.chBest[c.key] = (typeof v === 'string' && D.CH_TIER_COLOR[v]) ? v : '';
+      });
+    }
+    s.chSlot = D.SLOT_BY_KEY[raw.chSlot] ? raw.chSlot : 'weapon';
     if (raw.mine && typeof raw.mine === 'object') {
       var rm = raw.mine;
       if (rm.picks !== undefined) s.mine.picks = clamp(Math.floor(Number(rm.picks) || 0), 0, D.MINE.picksMax);
@@ -1149,40 +1262,36 @@
   }
   function encodeSave(save) {
     var b = b64encode(JSON.stringify(save)).replace(/=+$/, '');
-    return 'GUGU5.' + b + '.' + checksum(b);
+    return 'GUGU6.' + b + '.' + checksum(b);
   }
   function decodeSave(code) {
     try {
-      var m = /^GUGU(?:2|3|4|5)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(String(code || '').trim());
+      var m = /^GUGU(?:2|3|4|5|6)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(String(code || '').trim());
       if (!m || checksum(m[1]) !== m[2]) return null;
       return sanitizeSave(JSON.parse(b64decode(m[1])));
     } catch (e) { return null; }
   }
 
-  /* ================= M3：副本 / 矿山 / 庄园 / 成就 ================= */
-  function recoverDungeons(save, now) {
+  /* ================= v1.8：试炼次数恢复（替代旧副本） ================= */
+  function recoverChallenges(save, now) {
     now = now || Date.now();
-    if (!save || !save.dungeons) return;
-    D.DUNGEONS.forEach(function (d) {
-      var r = save.dungeons[d.key]; if (!r) return;
-      if (r.n >= d.max) { r.ts = now; return; }
-      var period = d.recoverSec * 1000;
+    if (!save || !save.challenges) return;
+    D.CHALLENGES.forEach(function (c) {
+      var r = save.challenges[c.key]; if (!r) return;
+      if (r.n >= c.max) { r.ts = now; return; }
+      var period = c.recoverSec * 1000;
       var add = Math.floor((now - (r.ts || now)) / period);
       if (add > 0) {
-        r.n = Math.min(d.max, r.n + add);
-        r.ts = r.n >= d.max ? now : ((r.ts || now) + add * period);
+        r.n = Math.min(c.max, r.n + add);
+        r.ts = r.n >= c.max ? now : ((r.ts || now) + add * period);
       }
     });
   }
-  function dungeonNextIn(save, key, now) {
+  function challengeNextIn(save, key, now) {
     now = now || Date.now();
-    var r = save.dungeons[key], d = D.DUNGEON_BY_KEY[key];
-    if (!r || r.n >= d.max) return 0;
-    return Math.max(0, Math.ceil(((r.ts || now) + d.recoverSec * 1000 - now) / 1000));
-  }
-  function dungeonReqPower(stage, key) {
-    var d = D.DUNGEON_BY_KEY[key] || D.DUNGEONS[0];
-    return Math.max(120, Math.round(d.reqMul * 4.3 * Math.pow(Math.max(1, stage), 1.7)));
+    var r = save && save.challenges && save.challenges[key], c = D.CHALLENGE_BY_KEY[key];
+    if (!r || !c || r.n >= c.max) return 0;
+    return Math.max(0, Math.ceil(((r.ts || now) + c.recoverSec * 1000 - now) / 1000));
   }
 
   function recoverPicks(save, now) {
@@ -1312,7 +1421,9 @@
     classOf: classOf, evolveInfo: evolveInfo, evolve: evolve, unlockCheck: unlockCheck, toggleTeam: toggleTeam,
     newSave: newSave, sanitizeSave: sanitizeSave, sanitizeItem: sanitizeItem, sanitizeBagItem: sanitizeBagItem,
     encodeSave: encodeSave, decodeSave: decodeSave,
-    recoverDungeons: recoverDungeons, dungeonNextIn: dungeonNextIn, dungeonReqPower: dungeonReqPower,
+    recoverChallenges: recoverChallenges, challengeNextIn: challengeNextIn,
+    stageAffix: stageAffix, challengeDef: challengeDef, challengeRestriction: challengeRestriction,
+    challengeEnemy: challengeEnemy, challengeTier: challengeTier, challengeReward: challengeReward, betterTier: betterTier,
     recoverPicks: recoverPicks, pickNextIn: pickNextIn, digMine: digMine, techCost: techCost, buyTech: buyTech,
     plotUnlocked: plotUnlocked, cropEndAt: cropEndAt, plotState: plotState, plantCrop: plantCrop, harvestCrop: harvestCrop,
     skillUpCost: skillUpCost, upgradeSkill: upgradeSkill, achStatus: achStatus, claimAch: claimAch, applyReward: applyReward,

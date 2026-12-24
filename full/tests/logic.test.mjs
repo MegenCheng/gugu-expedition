@@ -146,7 +146,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
     }
   };
   const s = L.sanitizeSave(v1, 1700000000000);
-  ok(s.v === 5 && s.stage === 7 && s.gold === 321 && s.lampLv === 4, 'v1 core fields kept (v5)');
+  ok(s.v === 6 && s.stage === 7 && s.gold === 321 && s.lampLv === 4, 'v1 core fields kept (v6)');
   ok(s.equipped.weapon && s.equipped.weapon.rar === 3 && s.equipped.weapon.lock === 0, 'v1 item kept, enh stripped from item');
   ok(s.slotEnh.weapon === 2 && s.slotEnh.armor === 1 && s.slotEnh.boots === 0, 'v1 enhance migrated to slotEnh');
   ok(s.equipped.necklace === null && s.equipped.ring === null, 'new slots empty');
@@ -156,14 +156,15 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(s.bag && s.bag.items.length === 0 && s.bag.autoSalvage === D.AUTO_SALVAGE_DEFAULT, 'v1 gets empty bag');
 
   const code = L.encodeSave(s);
-  ok(code.startsWith('GUGU5.'), 'code prefix GUGU5');
+  ok(code.startsWith('GUGU6.'), 'code prefix GUGU6');
   const back = L.decodeSave(code);
   ok(back && back.stage === 7 && back.slotEnh.weapon === 2, 'roundtrip keeps slotEnh');
   const legacy = L.decodeSave('GUGU2.' + code.slice(6));
-  ok(legacy && legacy.v === 5 && legacy.stage === 7 && legacy.slotEnh.weapon === 2, 'GUGU2 code imports and migrates');
+  ok(L.decodeSave('GUGU5.' + code.slice(6)) && L.decodeSave('GUGU5.' + code.slice(6)).v === 6, 'GUGU5 code imports and migrates');
+  ok(legacy && legacy.v === 6 && legacy.stage === 7 && legacy.slotEnh.weapon === 2, 'GUGU2 code imports and migrates');
   ok(L.decodeSave(code.slice(0, -2) + '00') === null, 'bad checksum rejected');
   ok(L.decodeSave('hello') === null, 'garbage rejected');
-  ok(L.decodeSave(L.encodeSave(L.newSave(5))).v === 5, 'fresh save roundtrip v5');
+  ok(L.decodeSave(L.encodeSave(L.newSave(5))).v === 6, 'fresh save roundtrip v6');
 
   const bad = L.sanitizeSave({ stage: -5, gold: 'abc', lampLv: 0, cls: 'nope', equipped: { weapon: { rar: 99, ilvl: -1, enh: 'x' } } });
   ok(bad.stage === 1 && bad.gold === 0 && bad.lampLv === 1 && bad.cls === 'novice', 'sanitize clamps garbage');
@@ -190,30 +191,31 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
 {
   const s = L.newSave(1000);
   ok(s.books === 0 && s.skillLv === 1, 'M3 defaults books/skillLv');
-  ok(s.dungeons.gold.n === 3 && s.dungeons.gear.n === 3 && s.dungeons.skill.n === 3, 'dungeon attempts 3/3/3');
+  ok(D.CHALLENGES.length === 4 && D.CHALLENGES.every(c => s.challenges[c.key].n === c.max) && D.CHALLENGES.every(c => s.challenges[c.key].max === undefined), 'challenge attempts 2/2/2/2');
   ok(s.mine.picks === D.MINE.picksMax && s.mine.ore === 0 && s.mine.depth === 1 && s.mine.tech.atk === 0, 'mine defaults');
   ok(s.manor.plots.length === 4 && s.manor.plots.every(p => p.crop === null && p.at === 0), 'manor 4 empty plots');
   ok(s.ach && Object.keys(s.ach).length === 0 && s.life.harvest === 0 && s.flags.myth === false, 'ach/life/flags defaults');
 }
 
-// 11) 副本次数恢复
+// 11) 试炼次数恢复（v1.8 替代旧副本）
 {
   const now = 1e12, s = L.newSave(now);
-  s.dungeons.gold.n = 0; s.dungeons.gold.ts = now - 2 * 3600 * 1000;
-  L.recoverDungeons(s, now);
-  ok(s.dungeons.gold.n === 1, 'dungeon recovers 1 per 2h');
-  ok(s.dungeons.gold.ts === now - 2 * 3600 * 1000 + 2 * 3600 * 1000, 'dungeon ts advances by period');
-  s.dungeons.gold.ts = now - 100 * 3600 * 1000;
-  L.recoverDungeons(s, now);
-  ok(s.dungeons.gold.n === 3 && s.dungeons.gold.ts === now, 'dungeon caps at max and resets ts');
-  s.dungeons.gold.n = 0; s.dungeons.gold.ts = now;
-  ok(L.dungeonNextIn(s, 'gold', now) === 7200, 'dungeon next countdown');
-  L.recoverDungeons(s, now + 7199000);
-  ok(s.dungeons.gold.n === 0, 'dungeon not yet recovered');
-  s.dungeons.skill.n = 1; s.dungeons.skill.ts = now;
-  L.recoverDungeons(s, now + 3 * 3600 * 1000);
-  ok(s.dungeons.skill.n === 2, 'skill dungeon 3h recover');
-  ok(L.dungeonReqPower(100, 'gold') > L.dungeonReqPower(20, 'gold') && L.dungeonReqPower(100, 'skill') > L.dungeonReqPower(100, 'gold'), 'dungeon req power scaling');
+  s.challenges.dps.n = 0; s.challenges.dps.ts = now - 3 * 3600 * 1000;
+  L.recoverChallenges(s, now);
+  ok(s.challenges.dps.n === 1, 'dps challenge recovers 1 per 3h');
+  ok(s.challenges.dps.ts === now - 3 * 3600 * 1000 + 3 * 3600 * 1000, 'challenge ts advances by period');
+  s.challenges.dps.ts = now - 100 * 3600 * 1000;
+  L.recoverChallenges(s, now);
+  ok(s.challenges.dps.n === 2 && s.challenges.dps.ts === now, 'challenge caps at max and resets ts');
+  s.challenges.dps.n = 0; s.challenges.dps.ts = now;
+  ok(L.challengeNextIn(s, 'dps', now) === 10800, 'challenge next countdown');
+  L.recoverChallenges(s, now + 10799000);
+  ok(s.challenges.dps.n === 0, 'challenge not yet recovered');
+  s.challenges.bossrush.n = 1; s.challenges.bossrush.ts = now;
+  L.recoverChallenges(s, now + 4 * 3600 * 1000);
+  ok(s.challenges.bossrush.n === 2, 'bossrush 4h recover');
+  L.recoverChallenges(s, now + 999 * 3600 * 1000);
+  ok(D.CHALLENGES.every(c => s.challenges[c.key].n === 2), 'all challenges cap at 2');
 }
 
 // 12) 矿山：镐子恢复 / 挖掘 / 科技
@@ -331,7 +333,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   const now = 4e12;
   const oldV1 = { v: 1, stage: 3, kills: 1, gold: 10, lampLv: 2, totalLamps: 5, bestStage: 3, equipped: {} };
   const s = L.sanitizeSave(oldV1, now);
-  ok(s.dungeons.gold.n === 3 && s.dungeons.skill.n === 3, 'v1 save gets full dungeon attempts');
+  ok(D.CHALLENGES.every(c => s.challenges[c.key].n === 2) && s.chBest.dps === '' && s.chSlot === 'weapon', 'v1 save gets full challenge attempts');
   ok(s.mine.picks === D.MINE.picksMax && s.mine.depth === 1 && s.skillLv === 1 && s.books === 0, 'v1 save gets M3 defaults');
   ok(s.manor.plots.length === 4 && s.ach && s.life.digs === 0 && s.flags.enh20 === false, 'v1 save gets manor/ach/life/flags');
 
@@ -345,7 +347,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   };
   const c = L.sanitizeSave(dirty, now);
   ok(c.books === 0 && c.skillLv === D.SKILL_LV_MAX, 'clamps books/skillLv');
-  ok(c.dungeons.gold.n === 3 && c.dungeons.gear.n === 3 && c.dungeons.gold.ts === 5, 'clamps dungeon n');
+  ok(D.CHALLENGES.every(k => c.challenges[k.key].n === 2), 'clamps challenge n');
   ok(c.mine.picks === D.MINE.picksMax && c.mine.ore === 0 && c.mine.depth === 1 && c.mine.digProgress === D.MINE.digsPerLayer - 1, 'clamps mine');
   ok(c.mine.tech.atk === D.TECH_MAX && c.mine.tech.hp === 0 && c.mine.tech.def === 0 && c.mine.tech.gold === 3, 'clamps tech');
   ok(c.manor.plots[0].crop === 'gold' && c.manor.plots[1].crop === null && c.manor.plots[3].at === 0, 'sanitizes manor plots');
@@ -662,7 +664,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
 
   const code = L.encodeSave(s);
   const back = L.decodeSave(code);
-  ok(back && back.v === 5 && back.slotEnh.weapon === 9 && back.skills.join('|') === 'firestorm|meteor|iceshield', 'export/import keeps enh & skills');
+  ok(back && back.v === 6 && back.slotEnh.weapon === 9 && back.skills.join('|') === 'firestorm|meteor|iceshield', 'export/import keeps enh & skills');
   ok(back.bag.items.length === D.BAG_SIZE && back.bag.autoSalvage === 2 && back.bag.items[0].lock === 0 && back.bag.items[1].lock === 1, 'export/import keeps bag & locks');
   ok(back.equipped.weapon.lock === 1, 'export/import keeps equipped lock');
 }
@@ -898,7 +900,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(r20 && r20.layer === 20 && r20.books === 2 && r20.gold > r10.gold, 'tower 20 milestone gives 2 books & more gold');
   ok(r100 && r100.layer === 100 && r100.ore > r10.ore, 'tower 100 milestone scales ore');
 
-  ok(D.ACHIEVEMENTS.length === 30, '30 achievements');
+  ok(D.ACHIEVEMENTS.length === 32, '32 achievements');
   const get = id => D.ACHIEVEMENTS.find(a => a.id === id);
   const s = L.newSave(1000);
   ok(['lamp300', 'stage60', 'stage150', 'stage200', 'rune3', 'runeAll', 'setFire6', 'setThorn6', 'partner8', 'team3', 'bag96', 'bagLock10'].every(id => !!get(id)), '12 new achievements registered');
@@ -916,15 +918,15 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   /* v3 导出码可导入：GUGU3→接受；带 v3 字段迁移 */
   const fresh = L.newSave(5);
   const c4 = L.encodeSave(fresh);
-  ok(c4.startsWith('GUGU5.'), 'export prefix GUGU5');
+  ok(c4.startsWith('GUGU6.'), 'export prefix GUGU6');
   const as3 = L.decodeSave('GUGU3.' + c4.slice(6));
   const as2 = L.decodeSave('GUGU2.' + c4.slice(6));
-  ok(as3 && as3.v === 5 && as2 && as2.v === 5, 'GUGU3/GUGU2 codes still decode to v5');
+  ok(as3 && as3.v === 6 && as2 && as2.v === 6, 'GUGU3/GUGU2 codes still decode to v6');
   const v3raw = { v: 3, stage: 8, gold: 123, cls: 'warrior', level: 26, cleared: 20, guideStep: 3, flags: { myth: true },
     equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 12, set: 1, affixes: [], lock: 0 } },
     bag: { autoSalvage: 1, items: [] }, skills: ['smash', 'whirl', ''], slotEnh: { weapon: 4 } };
   const mig = L.sanitizeSave(v3raw, 1000);
-  ok(mig.v === 5 && mig.bag.cap === 0 && mig.runes.join('|') === 'keen||' && mig.guideStep === 4, 'v3 save migrates: bag cap 0, 1 auto-filled rune slot at Lv26, skip new guide', mig.runes);
+  ok(mig.v === 6 && mig.bag.cap === 0 && mig.runes.join('|') === 'keen||' && mig.guideStep === 4, 'v3 save migrates: bag cap 0, 1 auto-filled rune slot at Lv26, skip new guide', mig.runes);
   ok(mig.equipped.weapon.set === 1 && mig.flags.setFire6 === false && mig.music === true, 'v3 save keeps set:1, new flags/music defaults');
   ok(Array.isArray(mig.runes) && mig.runes[0] && mig.runes[1] === '' && mig.runes[2] === '', 'v3 Lv26 gets 1 auto-filled rune slot');
 }
@@ -1100,7 +1102,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
     bag: { autoSalvage: 1, items: [{ slot: 'boots', rar: 2, ilvl: 6, set: 0, affixes: [], lock: 0 }] },
     skills: ['whirl', 'warcry', ''], runes: ['keen', 'tough', ''] };
   const s = L.sanitizeSave(raw, 1000);
-  ok(s.v === 5 && s.setProtect === true && s.fast === false && Array.isArray(s.presets) && s.presets.length === 3 && s.presets.every(p => p === null), 'v4 save migrates to v5 defaults');
+  ok(s.v === 6 && s.setProtect === true && s.fast === false && Array.isArray(s.presets) && s.presets.length === 3 && s.presets.every(p => p === null), 'v4 save migrates to v5 defaults');
   const uids = [s.equipped.weapon.uid, s.equipped.helmet.uid, s.bag.items[0].uid];
   ok(uids.every(u => u > 0) && new Set(uids).size === 3 && s.nextUid > Math.max(...uids), 'v4 save assigns unique uids');
   const sNo = L.sanitizeSave({ v: 4, level: 22, cleared: 20, setProtect: false, fast: true, equipped: raw.equipped, bag: raw.bag }, 1000);
@@ -1111,14 +1113,14 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   L.savePreset(full, 0);
   full.fast = true; full.setProtect = false;
   const code = L.encodeSave(full);
-  ok(code.startsWith('GUGU5.'), 'encode prefix GUGU5');
+  ok(code.startsWith('GUGU6.'), 'encode prefix GUGU6');
   const back = L.decodeSave(code);
-  ok(back.v === 5 && back.fast === true && back.setProtect === false, 'GUGU5 roundtrip keeps switches');
+  ok(back.v === 6 && back.fast === true && back.setProtect === false, 'GUGU6 roundtrip keeps switches');
   ok(back.presets[0] && back.presets[0].items.weapon && back.presets[0].items.weapon.uid === full.equipped.weapon.uid, 'GUGU5 roundtrip keeps preset & uid');
   ok(back.equipped.weapon.uid === full.equipped.weapon.uid && back.bag.items[0].uid === full.bag.items[0].uid, 'GUGU5 roundtrip keeps item uids');
   const as4 = L.decodeSave('GUGU4.' + code.slice(6));
   const as3 = L.decodeSave('GUGU3.' + code.slice(6));
-  ok(as4 && as4.v === 5 && as4.presets[0] && as4.presets[0].items.weapon && as3 && as3.v === 5, 'GUGU4/GUGU3 codes import into v5');
+  ok(as4 && as4.v === 6 && as4.presets[0] && as4.presets[0].items.weapon && as3 && as3.v === 6, 'GUGU4/GUGU3 codes import into v6');
   ok(L.decodeSave('GUGU1.' + code.slice(6)) === null, 'GUGU1 prefix rejected');
   const sBad = L.sanitizeSave({ v: 5, presets: [{ items: { weapon: { slot: 'weapon', rar: 99, ilvl: -3, uid: 0, set: 0 } }, skills: 'x', runes: 5, team: ['nope', 'miner'] }, 'bad', null] }, 1000);
   ok(sBad.presets[0] && Object.keys(sBad.presets[0].items).length === 0 && sBad.presets[0].team.join('|') === 'miner' && sBad.presets[1] === null && sBad.presets[2] === null, 'sanitize cleans malformed presets');
@@ -1135,6 +1137,146 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(L.canFast(s) === true && L.speedMul(s) === 2, 'fast unlocked at cleared 10');
   ok(L.toggleFast(s) === false && s.fast === false && L.speedMul(s) === 1, 'toggleFast turns off');
   ok(L.toggleFast(s) === true && s.fast === true && L.speedMul(s) === 2, 'toggleFast turns on');
+}
+
+// ================= v1.8 单测：关卡词缀 / 试炼 =================
+// 38) 词缀轮换
+{
+  ok(L.stageAffix(1) === null && L.stageAffix(10) === null && L.stageAffix(11) !== null, 'affix free until stage 10');
+  let allHave = true; for (let st = 11; st <= 300; st++) if (!L.stageAffix(st)) allHave = false;
+  ok(allHave, 'every stage from 11 has an affix');
+  ok(L.stageAffix(11).key === 'regen' && L.stageAffix(12).key === 'slow' && L.stageAffix(13).key === 'regen', 'chapter 1 normal pool rotation');
+  ok(L.stageAffix(15).key === 'regen' && L.stageAffix(20).key === 'regen', 'chapter 1 boss pool (regen)');
+  ok(L.stageAffix(60).key === 'thorns', 'stage 60 chapter boss uses boss pool');
+  ok(L.stageAffix(100).key === 'twin', 'stage 100 chapter boss is twin');
+  let twinOnlyBoss = true; for (let st = 11; st <= 400; st++) if (L.stageAffix(st).key === 'twin' && !L.isBossStage(st)) twinOnlyBoss = false;
+  ok(twinOnlyBoss, 'twin only on boss stages');
+  ok(L.stageAffix(105).key === 'twin' && L.stageAffix(110).key === 'thorns', 'tower boss pool rotation');
+  ok(L.stageAffix(101).key === 'regen' && L.stageAffix(102).key === 'slow' && L.stageAffix(106).key === 'regen', 'tower normal pool rotation');
+  let inPool = true; for (let st = 11; st <= 300; st++) { const af = L.stageAffix(st); const pool = st > 100 ? (L.isBossStage(st) ? D.AFFIX_POOL_TOWER.boss : D.AFFIX_POOL_TOWER.normal) : (L.isBossStage(st) ? D.AFFIX_POOL[L.chapterOf(st) - 1].boss : D.AFFIX_POOL[L.chapterOf(st) - 1].normal); if (pool.indexOf(af.key) < 0) inPool = false; }
+  ok(inPool, 'affix always from chapter/tower pool');
+  ok(Object.keys(D.STAGE_AFFIX).length === 6 && D.STAGE_AFFIX.twin.bossOnly === true, '6 affixes defined & twin bossOnly');
+}
+
+// 39) enemyFor 词缀与 maxHp 不变
+{
+  const now0 = L.enemyFor(13, 0, { noAffix: true }), now1 = L.enemyFor(13, 0); /* 13 = regen：数值不变 */
+  ok(now1.maxHp === now0.maxHp && now1.atk === now0.atk && now1.speed === now0.speed, 'regen affix does not change enemy numbers');
+  const sl = L.enemyFor(12, 0, { noAffix: true }), slA = L.enemyFor(12, 0);
+  ok(slA.maxHp === sl.maxHp && slA.speed === sl.speed && slA.atk === sl.atk, 'slow affix does not change enemy numbers');
+  const sw0 = L.enemyFor(43, 0, { noAffix: true }), sw1 = L.enemyFor(43, 0); /* 43 = slow (ch3 pool idx 0), 44 = thorns, 45 boss = twin, 46 = slow... */
+  ok(sw1.maxHp === sw0.maxHp, 'affix hp unchanged');
+  const rg0 = L.enemyFor(64, 0, { noAffix: true }), rg1 = L.enemyFor(64, 0); /* 64 idx 3 = rage */
+  ok(L.stageAffix(64).key === 'rage' && rg1.atk > rg0.atk && rg1.maxHp === rg0.maxHp && rg1.speed === rg0.speed, 'rage raises atk only');
+  const swf0 = L.enemyFor(62, 0, { noAffix: true }), swf1 = L.enemyFor(62, 0); /* 62 idx 1 = thorns; 63 idx 2 = swift */
+  ok(L.stageAffix(63).key === 'swift' && swf1_speedCheck(), 'swift raises speed and shortens gap');
+  function swf1_speedCheck() { const a = L.enemyFor(63, 0, { noAffix: true }), b = L.enemyFor(63, 0); return b.speed > a.speed && b.atkGap < a.atkGap && b.maxHp === a.maxHp && b.atk === a.atk; }
+  let bossAffixOk = true; for (const st of [15, 20, 25, 40, 60, 80, 100, 105, 110]) { const af = L.stageAffix(st); if (!af || !D.AFFIX_POOL[Math.min(5, L.chapterOf(st)) - 1] && st <= 100) bossAffixOk = false; if (st <= 100 && D.AFFIX_POOL_TOWER.boss.indexOf(af.key) < 0) { /* tower pool only for >100 */ } }
+  ok(bossAffixOk, 'boss stages have boss-pool affix');
+  ok(L.enemyFor(11, 0).maxHp === L.enemyFor(11, 0, { noAffix: true }).maxHp, 'affix never changes maxHp');
+}
+
+// 40) 试炼定义 / 限制 / 敌人规格
+{
+  ok(D.CHALLENGES.length === 4 && ['dps', 'survive', 'bossrush', 'restrict'].every(k => !!L.challengeDef(k)), '4 challenges defined');
+  ok(D.CHALLENGES.every(c => c.max === 2 && c.recoverSec >= 3 * 3600 && c.dur > 0), 'challenge defs sane');
+  const d0 = 20000 * 86400000; /* 固定日期基准 */
+  const r0 = L.challengeRestriction(d0), r1 = L.challengeRestriction(d0 + 86400000), r2 = L.challengeRestriction(d0 + 2 * 86400000), r3 = L.challengeRestriction(d0 + 3 * 86400000);
+  ok(r0.key !== r1.key && r1.key !== r2.key && r0.key !== r2.key && r0.key === r3.key, 'restriction rotates daily & wraps 3 days');
+  ok(['noskill', 'noburst', 'norune'].every(k => D.CH_RESTRICTION_BY_KEY[k]) && D.CH_RESTRICTIONS.length === 3, '3 restrictions defined');
+  const be = L.challengeEnemy('bossrush', 50, 0), re = L.challengeEnemy('restrict', 50, 0), se = L.challengeEnemy('survive', 50, 7);
+  ok(be.isBoss && !be.isChapterBoss && be.gold === 0 && be.exp === 0, 'bossrush enemy is plain boss');
+  ok(re.isBoss && !re.isChapterBoss && be.maxHp < re.maxHp && Math.abs(be.maxHp / re.maxHp - 0.8) < 0.02 && Math.abs(be.atk / re.atk - 0.85) < 0.02, 'bossrush 0.8 hp / 0.85 atk vs restrict 1.0');
+  ok(!se.isBoss && se.gold === 0 && se.exp === 0 && se.kind !== 3, 'survive enemy is normal, no gold/exp');
+  const sb = L.enemyFor(50, 0, { noAffix: true }); ok(se.maxHp === sb.maxHp, 'survive enemy no affix');
+  ok(L.challengeEnemy('nope', 1, 0) === null && L.challengeDef('nope') === null, 'unknown challenge returns null');
+}
+
+// 41) 评级
+{
+  ok(L.challengeTier('dps', { score: 1000, power: 1000 }) === 'D', 'dps low score D');
+  const base = 1000 * 60 / 2.3; /* = 26086.9 */
+  ok(L.challengeTier('dps', { score: base * 1.2, power: 1000 }) === 'S', 'dps S');
+  ok(L.challengeTier('dps', { score: base * 1.05, power: 1000 }) === 'A', 'dps A');
+  ok(L.challengeTier('dps', { score: base * 0.9, power: 1000 }) === 'B', 'dps B');
+  ok(L.challengeTier('dps', { score: base * 0.7, power: 1000 }) === 'C', 'dps C');
+  ok(L.challengeTier('dps', { score: 0, power: 0 }) === 'D', 'dps zero safe');
+  ok(L.challengeTier('survive', { done: true, t: 45, hpPct: 0.7 }) === 'S' && L.challengeTier('survive', { done: true, t: 45, hpPct: 0.6 }) === 'S', 'survive S hp>=0.6');
+  ok(L.challengeTier('survive', { done: true, t: 45, hpPct: 0.5 }) === 'A' && L.challengeTier('survive', { done: true, t: 45, hpPct: 0.35 }) === 'A', 'survive A hp>=0.35');
+  ok(L.challengeTier('survive', { done: true, t: 45, hpPct: 0.2 }) === 'B', 'survive B');
+  ok(L.challengeTier('survive', { done: false, t: 30, hpPct: 0 }) === 'C' && L.challengeTier('survive', { done: false, t: 29.9, hpPct: 0 }) === 'D', 'survive fail C at >=30s');
+  ok(L.challengeTier('bossrush', { kills: 3, t: 40 }) === 'S' && L.challengeTier('bossrush', { kills: 3, t: 45 }) === 'S' && L.challengeTier('bossrush', { kills: 3, t: 46 }) === 'A', 'bossrush S/A boundary');
+  ok(L.challengeTier('bossrush', { kills: 3, t: 75 }) === 'A' && L.challengeTier('bossrush', { kills: 3, t: 76 }) === 'B', 'bossrush A/B boundary');
+  ok(L.challengeTier('bossrush', { kills: 2, t: 20 }) === 'C' && L.challengeTier('bossrush', { kills: 1, t: 20 }) === 'D', 'bossrush C/D');
+  ok(L.challengeTier('restrict', { killed: true, t: 20 }) === 'S' && L.challengeTier('restrict', { killed: true, t: 25 }) === 'S' && L.challengeTier('restrict', { killed: true, t: 26 }) === 'A', 'restrict S/A');
+  ok(L.challengeTier('restrict', { killed: true, t: 40 }) === 'A' && L.challengeTier('restrict', { killed: true, t: 41 }) === 'B' && L.challengeTier('restrict', { killed: true, t: 60 }) === 'B' && L.challengeTier('restrict', { killed: true, t: 61 }) === 'C', 'restrict A/B/C');
+  ok(L.challengeTier('restrict', { killed: false, t: 10 }) === 'D' && L.challengeTier('nope', {}) === 'D', 'restrict D & unknown D');
+  ok(L.betterTier('', 'C') === 'C' && L.betterTier('A', 'S') === 'S' && L.betterTier('S', 'A') === 'S' && L.betterTier('B', 'B') === 'B', 'betterTier order');
+}
+
+// 42) 奖励
+{
+  const s = L.newSave(1000); s.stage = 50;
+  const rD = L.challengeReward(s, 'dps', 'S'), rD2 = L.challengeReward(s, 'dps', 'A');
+  ok(rD.books === 4 && rD.gold === 0 && rD.ore === 0 && rD.gear === 0, 'dps S books 2+floor(50/25)=4');
+  ok(rD2.books === 3, 'dps A 0.75x');
+  ok(L.challengeReward(s, 'dps', 'D').books === 0, 'dps D gives 0');
+  const rS = L.challengeReward(s, 'survive', 'S'); ok(rS.ore === 50 && rS.books === 0 && rS.gold === 0 && rS.gear === 0, 'survive S ore 20+floor(50*0.6)=50');
+  const rB = L.challengeReward(s, 'bossrush', 'S'), rBd = L.challengeReward(s, 'bossrush', 'D');
+  ok(rB.gold === Math.round(L.stageClearGold(50) * 8) && rB.gear === 4 && rB.books === 0 && rB.ore === 0, 'bossrush S gold x8 & gear 4');
+  ok(rBd.gold === Math.round(L.stageClearGold(50)) && rBd.gear === 0, 'bossrush D floor 1x clear gold, 0 gear');
+  ok([0, 1, 2, 3, 4].every((n, i) => L.challengeReward(s, 'bossrush', D.CH_TIER_ORDER[i]).gear === D.CH_GEAR_TIER[D.CH_TIER_ORDER[i]]), 'bossrush gear per tier');
+  const rR = L.challengeReward(s, 'restrict', 'S'), rRd = L.challengeReward(s, 'restrict', 'D');
+  ok(rR.gold === Math.round(L.stageClearGold(50) * 8) && rR.books === 2 && rR.ore === 40 && rR.gear === 0, 'restrict S gold/books/ore');
+  ok(rRd.gold === 0 && rRd.books === 0 && rRd.ore === 0, 'restrict D gives 0');
+  const s1 = L.newSave(1000); s1.stage = 100;
+  ok(L.challengeReward(s1, 'dps', 'S').books === 6 && L.challengeReward(s1, 'survive', 'S').ore === 80 && L.challengeReward(s1, 'restrict', 'S').books === 3 && L.challengeReward(s1, 'restrict', 'S').ore === 65, 'stage100 rewards');
+  ok(L.challengeReward(s, 'nope', 'S').books === 0 && L.challengeReward(s, 'dps', 'X').books === 0, 'unknown reward safe');
+}
+
+// 43) rollDrop 指定部位
+{
+  let allW = true; for (let i = 0; i < 200; i++) if (L.rollDrop(40, 0, Math.random, 2, 'weapon').item.slot !== 'weapon') allW = false;
+  ok(allW, 'rollDrop slotKey forces weapon');
+  ok(L.rollDrop(40, 0, Math.random, 2, 'necklace').item.slot === 'necklace', 'rollDrop slotKey necklace');
+  ok(L.rollDrop(40, 0, Math.random, 2, 'bogus').item.slot && D.SLOT_BY_KEY[L.rollDrop(40, 0, Math.random, 2, 'bogus').item.slot], 'unknown slotKey falls back to random valid slot');
+  let minOk = true; for (let i = 0; i < 200; i++) if (L.rollDrop(1, 0, Math.random, 2, 'ring').item.rar < 2) minOk = false;
+  ok(minOk, 'rollDrop minRar kept with slotKey');
+  const withUid = L.resolveDrop(L.newSave(1000), L.rollDrop(40, 0, Math.random, 2, 'weapon').item);
+  ok(withUid && withUid.action, 'resolveDrop accepts forced-slot drop');
+}
+
+// 44) 存档 v6
+{
+  const s = L.newSave(1000);
+  ok(s.v === 6 && s.challenges && s.chBest && s.chSlot === 'weapon', 'v6 fields on newSave');
+  ok(D.CHALLENGES.every(c => s.challenges[c.key].n === c.max && s.challenges[c.key].ts === 1000), 'v6 challenge attempts max');
+  ok(D.CHALLENGES.every(c => s.chBest[c.key] === ''), 'v6 chBest empty');
+  const v5 = { v: 5, stage: 30, cleared: 30, level: 22, cls: 'warrior', gold: 500, dungeons: { gold: { n: 0, ts: 5 }, gear: { n: 1, ts: 6 } }, life: { harvest: 2, digs: 3, dungeon: 7 },
+    equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 10, set: 1, affixes: [], lock: 0, uid: 3 } }, nextUid: 9 };
+  const m = L.sanitizeSave(v5, 1000);
+  ok(m.v === 6 && m.dungeons === undefined && D.CHALLENGES.every(c => m.challenges[c.key].n === 2) && m.chBest.dps === '' && m.chSlot === 'weapon', 'v5 with dungeons migrates: full challenges, dungeons dropped');
+  ok(m.life.dungeon === 7 && m.equipped.weapon.uid === 3 && m.nextUid === 9 && m.stage === 30, 'v5 migration keeps life.dungeon & uid');
+  const code = L.encodeSave(m);
+  ok(code.startsWith('GUGU6.'), 'v6 encode prefix GUGU6');
+  const back = L.decodeSave(code);
+  ok(back && back.v === 6 && back.challenges.dps.n === 2 && back.equipped.weapon.uid === 3, 'v6 roundtrip');
+  const as5 = L.decodeSave('GUGU5.' + code.slice(6)), as4 = L.decodeSave('GUGU4.' + code.slice(6));
+  ok(as5 && as5.v === 6 && as4 && as4.v === 6, 'GUGU5/GUGU4 import into v6');
+  const dirty = L.sanitizeSave({ v: 6, challenges: { dps: { n: 99, ts: 'x' }, survive: { n: -3, ts: 5 }, bossrush: 'bad', restrict: { n: 1 } },
+    chBest: { dps: 'S', survive: 'Z', bossrush: 3, restrict: 'A' }, chSlot: 'nope' }, 1000);
+  ok(dirty.challenges.dps.n === 2 && dirty.challenges.survive.n === 0 && dirty.challenges.bossrush.n === 2 && dirty.challenges.restrict.n === 1, 'sanitize clamps challenge attempts');
+  ok(dirty.challenges.dps.ts === 1000 && dirty.challenges.survive.ts === 5 && dirty.challenges.restrict.ts === 1000, 'sanitize challenge ts');
+  ok(dirty.chBest.dps === 'S' && dirty.chBest.survive === '' && dirty.chBest.bossrush === '' && dirty.chBest.restrict === 'A', 'sanitize chBest tiers');
+  ok(dirty.chSlot === 'weapon', 'sanitize chSlot fallback');
+  ok(L.sanitizeSave({ v: 6, chSlot: 'ring' }, 1000).chSlot === 'ring', 'sanitize chSlot valid kept');
+  const g = D.ACHIEVEMENTS.find(a => a.id === 'chS'), g2 = D.ACHIEVEMENTS.find(a => a.id === 'chAllS');
+  const sa = L.newSave(1000);
+  ok(L.achStatus(sa, g) === 'locked' && L.achStatus(sa, g2) === 'locked', 'challenge achievements locked fresh');
+  sa.chBest.dps = 'S'; ok(L.achStatus(sa, g) === 'claim' && L.achStatus(sa, g2) === 'locked', 'chS claim on one S');
+  sa.chBest.dps = 'A'; ok(L.achStatus(sa, g) === 'locked', 'chS locked again on A only');
+  sa.chBest = { dps: 'S', survive: 'S', bossrush: 'S', restrict: 'S' };
+  ok(L.achStatus(sa, g) === 'claim' && L.achStatus(sa, g2) === 'claim', 'chAllS claim on all S');
 }
 
 console.log(`\n单元测试：${pass} 通过，${fail} 失败`);

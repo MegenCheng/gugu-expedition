@@ -85,7 +85,7 @@ ok(enhHelm === 0, '头盔部位强化保持 0（实际 ' + enhHelm + '，装备=
 
 // 6) 存档落盘 v3 且字段一致
 const persisted = JSON.parse(await ev(`localStorage.getItem('${KEY}')`));
-ok(persisted.v === 5 && persisted.slotEnh.weapon === 8 && persisted.equipped.weapon && !('enh' in persisted.equipped.weapon), '存档已落盘 v5，slotEnh.weapon=8');
+ok(persisted.v === 6 && persisted.slotEnh.weapon === 8 && persisted.equipped.weapon && !('enh' in persisted.equipped.weapon), '存档已落盘 v6，slotEnh.weapon=8');
 ok(Array.isArray(persisted.skills) && persisted.skills.length === 3 && persisted.bag && persisted.bag.items.length >= 0, '存档含 skills / bag 新字段');
 console.log(`\n强化归部位测试：${pass} 通过，${fail} 失败`);
 console.log('ERRORS:', errors.length ? errors.slice(0, 5) : 'none');
