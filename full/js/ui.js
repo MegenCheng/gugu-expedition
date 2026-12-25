@@ -307,9 +307,16 @@
     }
     var af = Battle.state && Battle.state.affix;
     if (!af) { el.classList.add('hidden'); el.innerHTML = ''; el._desc = ''; return; }
-    el.innerHTML = '<i class="af-g" style="background:' + af.color + '">' + af.glyph + '</i><b>' + af.name + '</b><em>' + af.short + '</em>';
+    /* v2.1：无尽塔里程碑进度（本段 10 层已走完几层） */
+    var tmHtml = '', tmDesc = '';
+    if (sv.stage > D.TOTAL_STORY_STAGES) {
+      var layer = sv.stage - D.TOTAL_STORY_STAGES, mod = layer % D.TOWER_MILESTONE;
+      tmHtml = '<em class="tm">· 里程碑 ' + (mod === 0 ? D.TOWER_MILESTONE : mod) + '/' + D.TOWER_MILESTONE + '</em>';
+      tmDesc = '；无尽塔每 ' + D.TOWER_MILESTONE + ' 层首通给里程碑奖励（金币 / 矿石 / 技能书 / 精华）';
+    }
+    el.innerHTML = '<i class="af-g" style="background:' + af.color + '">' + af.glyph + '</i><b>' + af.name + '</b><em>' + af.short + '</em>' + tmHtml;
     el.classList.remove('hidden');
-    el._desc = af.name + '：' + af.desc;
+    el._desc = af.name + '：' + af.desc + tmDesc;
   }
   function escHtml(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   /* v1.8：限时爆发实时计分估算（伤害 · 预计评级） */
@@ -322,6 +329,38 @@
     el.innerHTML = '<i class="af-g" style="background:#f0652f">爆</i><span>伤害 <b>' + fmt(ch.score) + '</b></span><em>· 预计</em>' +
       '<em class="tier" style="background:' + D.CH_TIER_COLOR[tier] + '">' + tier + '</em>';
     el.classList.remove('hidden');
+  }
+  /* v2.1：技能冷却小图标（战斗区右上，实时倒计时；复用技能图标，?art=0 回退首字） */
+  var skillCdSig = '';
+  function renderSkillCd(sv, ch, showEvolve) {
+    var el = $('skillCd');
+    if (!el) return;
+    var eq = L.equippedSkills(sv), h = Battle.state && Battle.state.hero;
+    var noskill = !!(ch && ch.restriction === 'noskill');
+    if (!eq.length || !h) { el.classList.add('hidden'); el.innerHTML = ''; skillCdSig = ''; return; }
+    el.classList.remove('hidden');
+    el.classList.toggle('low', !!showEvolve);
+    el.classList.toggle('off', noskill);
+    var key = eq.map(function (x) { return x.slot + ':' + x.skill.key; }).join(',');
+    if (skillCdSig !== key) {
+      skillCdSig = key;
+      var aNow = artOn(), ih = '';
+      eq.forEach(function (x) {
+        var sk = x.skill;
+        ih += '<span class="scd" data-scd="' + x.slot + '" title="' + sk.name + '">' +
+          (aNow ? '<img src="' + aNow.skillUrl(sk.key) + '" alt="">' : '<i>' + sk.name.charAt(0) + '</i>') + '<b></b></span>';
+      });
+      el.innerHTML = ih;
+    }
+    for (var i = 0; i < eq.length; i++) {
+      var slot = eq[i].slot, cd = (h.skillTimers && h.skillTimers[slot]) || 0;
+      var item = el.querySelector('.scd[data-scd="' + slot + '"]');
+      if (!item) continue;
+      var ready = noskill ? false : cd <= 0.05;
+      item.classList.toggle('ready', ready);
+      var b = item.querySelector('b');
+      if (b) b.textContent = ready ? '' : (noskill ? '禁' : (cd >= 9.95 ? String(Math.round(cd)) : cd.toFixed(1)));
+    }
   }
   function renderHud() {
     var sv = S.save, info = L.evolveInfo(sv);
@@ -352,6 +391,7 @@
     $('btnEvolve').classList.toggle('hidden', !!ch || !info.ok);
     renderAffixRow(sv, ch);
     renderChScore(ch);
+    renderSkillCd(sv, ch, !ch && info.ok);
 
     $('chipRare').textContent = '史诗+ ' + (L.rarityChanceAtLeast(sv.lampLv, 3) * 100).toFixed(1) + '%';
     $('chipPity').textContent = '保底 ' + sv.pity + '/' + D.PITY_MAX;
@@ -706,6 +746,43 @@
           '<div class="rn-body"><div class="rn-name">未解锁</div><div class="rn-desc">达到 Lv.' + D.RUNE_SLOTS_UNLOCK[ri] + ' 解锁第 ' + (ri + 1) + ' 个符文槽</div></div></div>';
       }
     }
+    /* v2.1：计入战斗特性的新钩子（灯焰爆发倍率 / 对普通怪伤害） */
+    var rSlots = L.relicSlotCount(sv), relicActive = 0, relicRows = '';
+    for (var qi = 0; qi < D.RELIC_SLOTS_UNLOCK.length; qi++) {
+      var qk = sv.relics[qi], qdef = qk ? D.RELIC_BY_KEY[qk] : null;
+      if (qi >= rSlots) {
+        relicRows += '<div class="rl-row locked"><span class="rl-idx">遗' + (qi + 1) + '</span>' +
+          '<div class="rn-body"><div class="rn-name">未解锁</div><div class="rn-desc">通关第 ' + D.RELIC_SLOTS_UNLOCK[qi] + ' 关解锁第 ' + (qi + 1) + ' 个遗物槽</div></div></div>';
+      } else if (qdef) {
+        relicActive++;
+        relicRows += '<div class="rl-row"><span class="rl-idx" style="background:' + qdef.color + '">' + qdef.glyph + '</span>' +
+          '<div class="rn-body"><div class="rn-name">' + qdef.name + '<em>' + qdef.need + '</em></div><div class="rn-desc">' + qdef.desc + '</div></div>' +
+          '<button class="btn sk-btn" data-rlslot="' + qi + '">更换</button></div>';
+      } else {
+        relicRows += '<div class="rl-row empty"><span class="rl-idx">遗' + (qi + 1) + '</span>' +
+          '<div class="rn-body"><div class="rn-name">空遗物槽</div><div class="rn-desc">已解锁遗物 ' + L.unlockedRelics(sv).length + ' / ' + D.RELICS.length + '，点击选择（部分遗物带代价，请按需取舍）</div></div>' +
+          '<button class="btn sk-btn" data-rlslot="' + qi + '">装备</button></div>';
+      }
+    }
+    /* v2.1：菇灵觉醒（Lv.60 天赋） */
+    var awOn = L.talentUnlocked(sv), awN = L.talentCount(sv), awEss = sv.essence || 0;
+    var TAL_NUM = ['一', '二', '三'];
+    var talentHtml = '';
+    D.TALENT_BRANCHES.forEach(function (br) {
+      var rows = (D.TALENT_BY_BRANCH[br.key] || []).map(function (tl) {
+        var stt = L.talentState(sv, tl), btn;
+        if (stt === 'owned') btn = '<button class="btn tl-btn done" data-talent="' + tl.id + '" disabled>已参悟</button>';
+        else if (stt === 'level') btn = '<button class="btn tl-btn" data-talent="' + tl.id + '" disabled>需 Lv.' + D.TALENT_UNLOCK_LV + '</button>';
+        else if (stt === 'prime') { var nd = D.TALENT_BY_ID[tl.need]; btn = '<button class="btn tl-btn" data-talent="' + tl.id + '" disabled>需「' + (nd ? nd.name : tl.need) + '」</button>'; }
+        else if (stt === 'poor') btn = '<button class="btn tl-btn" data-talent="' + tl.id + '" disabled>精华 ' + fmt(tl.cost) + '</button>';
+        else btn = '<button class="btn tl-btn on" data-talent="' + tl.id + '">参悟 · ' + fmt(tl.cost) + '</button>';
+        return '<div class="tl-row' + (stt === 'owned' ? ' owned' : '') + '"><span class="rl-idx tl-idx" style="background:' + br.color + '">' + TAL_NUM[tl.tier - 1] + '</span>' +
+          '<div class="rn-body"><div class="rn-name">' + tl.name + '<em>' + tl.desc + '</em></div>' +
+          '<div class="rn-desc">第 ' + tl.tier + ' 层 · 花费 ' + fmt(tl.cost) + ' 精华' + (stt === 'owned' ? ' · 已参悟' : '') + '</div></div>' + btn + '</div>';
+      }).join('');
+      talentHtml += '<div class="tl-branch"><div class="tl-head"><i style="background:' + br.bg + ';color:' + br.color + ';border-color:' + br.color + '">' + br.name + '</i><b>' + br.title + '</b><span>' + br.desc + '</span></div>' + rows + '</div>';
+    });
+    var awakenNote = awOn ? '' : '<div class="aw-note">达到 Lv.' + D.TALENT_UNLOCK_LV + ' 开启：满级后击杀经验按 ' + Math.round(D.ESSENCE_RATE * 100) + '% 转化为菇灵精华，无尽塔里程碑也会产出精华。</div>';
     var skLv = sv.skillLv || 1, skCost = L.skillUpCost(skLv), skMaxed = skLv >= D.SKILL_LV_MAX;
     var skAfford = (sv.books || 0) >= skCost && !skMaxed;
     var skBtn = skMaxed ? '<button class="btn cp-skill-btn" id="btnSkillUp" disabled>已满级</button>'
@@ -781,8 +858,10 @@
         trait('受到伤害', signPct(st.dmgTaken - 1)) +
         trait('反伤', Math.round(st.thorns * 100) + '%') +
         trait('金币获取', signPct(st.goldMul - 1)) +
+        trait('灯焰爆发', '×' + (D.BURST.mult + (st.burstMultAdd || 0)).toFixed(1)) +
+        trait('对普通怪', signPct((st.normalDmgMul || 1) - 1)) +
       '</div>' +
-      '<div class="char-res"><span>矿石 <b>' + fmt(sv.mine.ore) + '</b></span><span>技能书 <b>' + fmt(sv.books || 0) + '</b></span><span>镐子 <b>' + sv.mine.picks + '/' + D.MINE.picksMax + '</b></span><span>累计点灯 <b>' + fmt(sv.totalLamps) + '</b></span></div>' +
+      '<div class="char-res"><span>矿石 <b>' + fmt(sv.mine.ore) + '</b></span><span>技能书 <b>' + fmt(sv.books || 0) + '</b></span><span>镐子 <b>' + sv.mine.picks + '/' + D.MINE.picksMax + '</b></span><span>累计点灯 <b>' + fmt(sv.totalLamps) + '</b></span><span>菇灵精华 <b>' + fmt(awEss) + '</b></span></div>' +
       '<div class="cp-title">套装效果<em>3 套</em></div>' +
       '<div class="cp-set">' + setBlocks + '</div>' +
       '<div class="cp-title">职业与技能<em>技能槽 ' + active.length + ' / ' + slotCount + '</em></div>' +
@@ -791,6 +870,10 @@
         '<div class="cp-skill-row"><span>技能等级 <b>Lv.' + (sv.skillLv || 1) + '</b>（每级 +' + Math.round(D.SKILL_LV_STEP * 100) + '% 技能伤害 / 护盾 / 治疗）</span>' + skBtn + '</div></div>' +
       '<div class="cp-title">符文<em>符文槽 ' + runeActive + ' / ' + D.RUNE_SLOTS_UNLOCK.length + '</em></div>' +
       '<div class="rn-list">' + runeRows + '</div>' +
+      '<div class="cp-title">遗物<em>遗物槽 ' + relicActive + ' / ' + D.RELIC_SLOTS_UNLOCK.length + '</em></div>' +
+      '<div class="rl-list">' + relicRows + '</div>' +
+      '<div class="cp-title">菇灵觉醒<em>精华 ' + fmt(awEss) + ' · 已参悟 ' + awN + ' / ' + D.TALENTS.length + '</em></div>' +
+      awakenNote + '<div class="tl-list">' + talentHtml + '</div>' +
       '<div class="cp-title">上阵同伴<em>' + sv.companions.team.length + ' / ' + L.teamSize(sv) + '</em></div>' +
       teamHtml +
       '<div class="m-actions m-sticky"><button class="btn btn-primary" id="mOk">关闭</button></div>';
@@ -814,6 +897,25 @@
       var runeBtns = body.querySelectorAll('[data-rnslot]');
       for (var rbi = 0; rbi < runeBtns.length; rbi++) {
         runeBtns[rbi].onclick = function () { openRunePicker(Number(this.getAttribute('data-rnslot'))); };
+      }
+      var relicBtns = body.querySelectorAll('[data-rlslot]');
+      for (var qbi = 0; qbi < relicBtns.length; qbi++) {
+        relicBtns[qbi].onclick = function () { openRelicPicker(Number(this.getAttribute('data-rlslot'))); };
+      }
+      var talBtns = body.querySelectorAll('[data-talent]');
+      for (var tbi = 0; tbi < talBtns.length; tbi++) {
+        talBtns[tbi].onclick = function () {
+          var tid = this.getAttribute('data-talent');
+          var tr = L.buyTalent(S.save, tid);
+          if (!tr.ok) {
+            showToast(tr.reason === 'owned' ? '已参悟' : tr.reason === 'prime' ? '先参悟前置天赋' : tr.reason === 'level' ? ('Lv.' + D.TALENT_UNLOCK_LV + ' 解锁菇灵觉醒') : '菇灵精华不足', 1700);
+            A.sfx('error'); return;
+          }
+          applyStats({ healDelta: true });
+          A.sfx('unlock'); writeSave(); renderAll();
+          openCharModal();
+          showToast('参悟「' + D.TALENT_BY_ID[tid].name + '」！菇灵精华 -' + fmt(tr.cost), 1900);
+        };
       }
       var psApply = body.querySelectorAll('[data-psapply]');
       for (var pai = 0; pai < psApply.length; pai++) {
@@ -950,6 +1052,43 @@
         applyStats({ healDelta: true });
         A.sfx('enh'); writeSave(); renderAll();
         showToast('符文槽 ' + (slotIdx + 1) + ' 已装备「' + D.RUNE_BY_KEY[key].name + '」', 1600);
+        openCharModal();
+      };
+    });
+  }
+
+  /* v2.1：为某个已解锁遗物槽选择遗物（已解锁可选；带代价，不自动装备；已在别槽的互换；可卸下） */
+  function openRelicPicker(slotIdx) {
+    var sv = S.save, slots = L.relicSlotCount(sv);
+    if (slotIdx < 0 || slotIdx >= slots) return;
+    var curKey = sv.relics[slotIdx] || '';
+    var html = '<p class="m-sub">为第 ' + (slotIdx + 1) + ' 个遗物槽选择遗物（已解锁 ' + L.unlockedRelics(sv).length + ' / ' + D.RELICS.length + '）。遗物自带增益与代价，不会自动装备；已装在别槽的遗物会与当前槽互换。</p><div class="sk-pick-list">';
+    D.RELICS.forEach(function (r) {
+      var un = L.relicUnlocked(sv, r), at = sv.relics.indexOf(r.key), on = at === slotIdx;
+      var tag = on ? '<em class="sk-tag on">当前</em>' : (un && at >= 0 && at < slots ? '<em class="sk-tag">槽 ' + (at + 1) + '</em>' : '');
+      html += '<button class="sk-pick' + (on ? ' on' : '') + (!un ? ' locked' : '') + '" data-rlpick="' + r.key + '"' + (!un || on ? ' disabled' : '') + '>' +
+        '<span class="rl-pick-glyph" style="background:' + r.color + '">' + r.glyph + '</span>' +
+        '<div class="sk-pick-body"><div class="sk-pick-head"><b>' + r.name + '</b>' + tag + '<span>' + (un ? r.need : '未解锁 · ' + r.need) + '</span></div>' +
+        '<div class="sk-pick-desc">效果：' + r.desc + '</div></div></button>';
+    });
+    html += '</div><div class="m-actions">' + (curKey ? '<button class="btn btn-ghost" id="rlUnequip">卸下当前遗物</button>' : '') + '<button class="btn btn-ghost" id="mCancel">返回人物面板</button></div>';
+    openModal('遗物槽 ' + (slotIdx + 1) + ' · 选择遗物', html, function (body) {
+      body.querySelector('#mCancel').onclick = function () { openCharModal(); };
+      var unBtn = body.querySelector('#rlUnequip');
+      if (unBtn) unBtn.onclick = function () {
+        if (!L.equipRelic(S.save, slotIdx, '')) return;
+        applyStats({ healDelta: true });
+        A.sfx('enh'); writeSave(); renderAll();
+        showToast('已卸下遗物槽 ' + (slotIdx + 1) + ' 的遗物', 1500);
+        openCharModal();
+      };
+      var bs = body.querySelectorAll('[data-rlpick]');
+      for (var i = 0; i < bs.length; i++) bs[i].onclick = function () {
+        var key = this.getAttribute('data-rlpick');
+        if (!L.equipRelic(S.save, slotIdx, key)) return;
+        applyStats({ healDelta: true });
+        A.sfx('enh'); writeSave(); renderAll();
+        showToast('遗物槽 ' + (slotIdx + 1) + ' 已装备「' + D.RELIC_BY_KEY[key].name + '」', 1600);
         openCharModal();
       };
     });
@@ -1376,7 +1515,7 @@
   }
 
   /* ================= M4：背包 ================= */
-  var bagUi = { filter: 'all', result: '' };
+  var bagUi = { filter: 'all', result: '', expand: -1 };
   var BAG_FILTERS = [
     ['all', '全部'], ['up', '可换装'], ['set', '套装'], ['weapon', '武器'], ['helmet', '头盔'], ['armor', '护甲'],
     ['boots', '靴子'], ['necklace', '项链'], ['ring', '戒指'], ['lock', '已锁定']
@@ -1399,6 +1538,35 @@
     if (f === 'set') return rows.filter(function (r) { return r.it.set > 0; });
     if (f === 'lock') return rows.filter(function (r) { return !!r.it.lock; });
     return rows.filter(function (r) { return r.it.slot === f; });
+  }
+  /* v2.1：背包展开——逐项对比「穿上去」与当前装备的最终属性 */
+  function bagDiffHtml(sv, it) {
+    var cur = L.computeStats(sv), nxt = L.statsWithEquip(sv, it.slot, it);
+    var rows = [
+      ['攻击', 'atk', function (v) { return fmt(v); }],
+      ['生命', 'hp', function (v) { return fmt(v); }],
+      ['防御', 'def', function (v) { return fmt(v); }],
+      ['攻速', 'spd', function (v) { return Number(v).toFixed(2); }],
+      ['暴击', 'crit', function (v) { return (v * 100).toFixed(1) + '%'; }],
+      ['暴伤', 'critMult', function (v) { return Math.round(v * 100) + '%'; }]
+    ];
+    var out = [];
+    rows.forEach(function (rw) {
+      var a = cur[rw[1]], b = nxt[rw[1]];
+      var same = (rw[1] === 'atk' || rw[1] === 'hp' || rw[1] === 'def') ? Math.round(a) === Math.round(b) : Math.abs(a - b) < 1e-9;
+      if (same) return;
+      var up = b > a;
+      var d;
+      if (rw[1] === 'spd') d = Math.abs(b - a).toFixed(2);
+      else if (rw[1] === 'crit' || rw[1] === 'critMult') d = Math.abs(b - a) * 100 >= 10 ? (Math.abs(b - a) * 100).toFixed(0) + '%' : (Math.abs(b - a) * 100).toFixed(1) + '%';
+      else d = fmt(Math.abs(Math.round(b - a)));
+      out.push('<span class="bd-item ' + (up ? 'up' : 'down') + '">' + rw[0] + ' ' + rw[2](a) + ' → ' + rw[2](b) + '（' + (up ? '+' : '-') + d + '）</span>');
+    });
+    var pd = Math.round(L.power(nxt) - L.power(cur));
+    var slotName = (D.SLOT_BY_KEY[it.slot] || { name: '' }).name;
+    return '<div class="bag-detail">' +
+      '<div class="bag-detail-h">与当前【' + slotName + '】对比 <b class="' + (pd >= 0 ? 'up' : 'down') + '">战力 ' + (pd >= 0 ? '+' : '') + fmt(pd) + '</b></div>' +
+      '<div class="bag-diff">' + (out.length ? out.join('') : '<span class="bd-item">六项核心属性不变</span>') + '</div></div>';
   }
   function openBagModal(resultText) {
     var sv = S.save, items = L.bagItems(sv), now = Date.now();
@@ -1442,8 +1610,9 @@
         var icoHtml = aBag
           ? '<span class="bag-ico" style="background-image:url(\'' + aBag.frameUrl(it.rar) + '\')"><img class="bag-art" src="' + aBag.equipUrl(it) + '" alt=""></span>'
           : '<span class="bag-ico" style="background:' + rar.color + '">' + slot.name.charAt(0) + '</span>';
-        html += '<div class="bag-row' + (it.lock ? ' locked' : '') + '">' +
-          '<div class="bag-main">' +
+        var bExp = bagUi.expand === r.idx;
+        html += '<div class="bag-row' + (it.lock ? ' locked' : '') + (bExp ? ' open' : '') + '">' +
+          '<div class="bag-main" data-bagexpand="' + r.idx + '" title="点击展开与当前装备的逐项属性对比">' +
             icoHtml +
             '<div class="bag-info">' +
               '<div class="bag-name" style="color:' + rar.color + '">' + rar.name + '·' + slot.name + ' <b>Lv.' + it.ilvl + '</b>' +
@@ -1451,8 +1620,9 @@
                 (it.lock ? ' <em class="bag-lock">锁</em>' : '') + '</div>' +
               '<div class="bag-affix">' + aff + '</div>' +
             '</div>' +
-            '<div class="bag-cmp ' + (pv.better ? 'up' : 'down') + '"><b>' + dlt + '</b><small>' + (pv.better ? '可换装' : '比身上') + '</small></div>' +
+            '<div class="bag-cmp ' + (pv.better ? 'up' : 'down') + '"><b>' + dlt + '</b><small>' + (pv.better ? '可换装' : '比身上') + '</small><i class="bag-arrow">' + (bExp ? '▾' : '▸') + '</i></div>' +
           '</div>' +
+          (bExp ? bagDiffHtml(sv, it) : '') +
           '<div class="bag-acts">' +
             '<button class="btn bag-btn ' + (pv.better ? 'btn-primary' : 'btn-ghost') + '" data-bagequip="' + r.idx + '">装备</button>' +
             '<button class="btn bag-btn btn-ghost" data-baglock="' + r.idx + '">' + (it.lock ? '解锁' : '锁定') + '</button>' +
@@ -1478,7 +1648,13 @@
       body.querySelector('#mOk').onclick = closeModal;
       var bc = body.querySelectorAll('[data-bfil]');
       for (var i = 0; i < bc.length; i++) bc[i].onclick = function () {
-        bagUi.filter = this.getAttribute('data-bfil'); bagUi.result = ''; openBagModal('');
+        bagUi.filter = this.getAttribute('data-bfil'); bagUi.result = ''; bagUi.expand = -1; openBagModal('');
+      };
+      var bxp = body.querySelectorAll('[data-bagexpand]');
+      for (i = 0; i < bxp.length; i++) bxp[i].onclick = function () {
+        var bi = Number(this.getAttribute('data-bagexpand'));
+        bagUi.expand = bagUi.expand === bi ? -1 : bi;
+        openBagModal('');
       };
       var be = body.querySelectorAll('[data-bagequip]');
       for (i = 0; i < be.length; i++) be[i].onclick = function () { doBagEquip(Number(this.getAttribute('data-bagequip'))); };
@@ -1505,7 +1681,7 @@
       if (upBtn) upBtn.onclick = doBagUpgrade;
     });
   }
-  function openBagFresh() { bagUi.filter = 'all'; bagUi.result = ''; openBagModal(''); }
+  function openBagFresh() { bagUi.filter = 'all'; bagUi.result = ''; bagUi.expand = -1; openBagModal(''); }
   function doBagUpgrade() {
     var r = L.upgradeBag(S.save);
     if (!r.ok) { showToast(r.reason === 'max' ? '背包已是最大容量' : '条件不足，暂时无法扩容'); A.sfx('error'); return; }
@@ -1513,6 +1689,7 @@
     openBagModal('背包扩容到 <b>' + r.nextCapacity + ' 格</b>！花费金币 ' + fmt(r.gold) + (r.ore ? ' + 矿石 ' + r.ore : ''));
   }
   function doBagEquip(idx) {
+    bagUi.expand = -1;
     var sv = S.save, it = L.bagItems(sv)[idx];
     if (!it) return;
     var name = itemTag(it) + ' Lv.' + it.ilvl;
@@ -1526,6 +1703,7 @@
       (r.old ? '（换下的旧装备已放进背包）' : '') + (it.lock ? '；该装备已锁定，此部位不会被自动替换' : ''));
   }
   function doBagLock(idx) {
+    bagUi.expand = -1;
     var sv = S.save, it = L.bagItems(sv)[idx];
     if (!it) return;
     var locked = L.toggleBagLock(sv, idx);
@@ -1533,6 +1711,7 @@
     openBagModal((locked ? '已锁定 ' : '已解锁 ') + itemTag(it) + ' Lv.' + it.ilvl + (locked ? '：不会被分解' : ''));
   }
   function doBagSell(idx) {
+    bagUi.expand = -1;
     var sv = S.save, it = L.bagItems(sv)[idx];
     if (!it) return;
     if (it.lock) { showToast('已锁定，先解锁再分解'); A.sfx('error'); return; }
@@ -1742,7 +1921,7 @@
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空全部角色与进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v2.0.0 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v2.1.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeProfile(S.profile);
@@ -1906,9 +2085,15 @@
       var th = D.RUNE_SLOTS_UNLOCK[ri];
       if (level >= th && prevLv < th) { runeMsg = '解锁第 ' + (ri + 1) + ' 个符文槽！可在人物面板装备符文'; break; }
     }
+    var awMsg = '';
+    if (level >= D.TALENT_UNLOCK_LV && prevLv < D.TALENT_UNLOCK_LV) {
+      awMsg = '已满级并开启「菇灵觉醒」！满级后击杀经验自动转化为菇灵精华';
+      Battle.showBanner('Lv.' + D.TALENT_UNLOCK_LV + ' 觉醒', '菇灵觉醒已开启', 1.5);
+    }
     var info = L.evolveInfo(S.save);
     if (info.ok) showToast('达到 Lv.' + info.evolveLv + '，可以转职了！', 2200);
     else if (runeMsg) showToast(runeMsg, 2300);
+    else if (awMsg) showToast(awMsg, 2600);
     renderAll();
   };
   GG.onStageClear = function (cleared, bonus) {
@@ -1922,6 +2107,12 @@
     if (prevCleared < D.TEAM_SLOTS_UNLOCK && cleared >= D.TEAM_SLOTS_UNLOCK) teamMsg = '解锁第 3 个同伴位（最多上阵 3 只）';
     var speedMsg = '';
     if (prevCleared < D.SPEED2_UNLOCK_CLEARED && cleared >= D.SPEED2_UNLOCK_CLEARED) speedMsg = '解锁 2 倍速战斗（左上角切换）';
+    /* v2.1：通关第 30 / 60 / 90 关解锁遗物槽 */
+    var relicMsg = '';
+    for (var rsi = 0; rsi < D.RELIC_SLOTS_UNLOCK.length; rsi++) {
+      var rth = D.RELIC_SLOTS_UNLOCK[rsi];
+      if (prevCleared < rth && cleared >= rth) { relicMsg = '解锁第 ' + (rsi + 1) + ' 个遗物槽（人物面板装备遗物）'; break; }
+    }
     if (newly.length) {
       A.sfx('unlock');
       var names = newly.map(function (k) { return D.COMPANION_BY_KEY[k].name; }).join('、');
@@ -1931,6 +2122,10 @@
       A.sfx('unlock');
       showToast(teamMsg, 2400);
       setTicker('<b>' + teamMsg + '</b>，去同伴弹窗安排队伍吧');
+    } else if (relicMsg) {
+      A.sfx('unlock');
+      showToast(relicMsg, 2400);
+      setTicker('<b>' + relicMsg + '</b>，去人物面板查看已解锁遗物');
     } else if (speedMsg) {
       A.sfx('unlock');
       showToast(speedMsg, 2400);
@@ -1942,9 +2137,10 @@
       sv.gold += tm.gold;
       sv.books = (sv.books || 0) + tm.books;
       sv.mine.ore = (sv.mine.ore || 0) + tm.ore;
+      if (tm.essence) sv.essence = (sv.essence || 0) + tm.essence;
       A.sfx('unlock');
-      showToast('无尽塔 ' + tm.layer + ' 层里程碑：金币 +' + fmt(tm.gold) + ' · 矿石 +' + tm.ore + ' · 技能书 +' + tm.books, 2800);
-      setTicker('无尽塔 <b>' + tm.layer + ' 层</b>首通奖励：金币 +' + fmt(tm.gold) + '、矿石 +' + tm.ore + '、技能书 +' + tm.books);
+      showToast('无尽塔 ' + tm.layer + ' 层里程碑：金币 +' + fmt(tm.gold) + ' · 矿石 +' + tm.ore + ' · 技能书 +' + tm.books + (tm.essence ? ' · 精华 +' + tm.essence : ''), 3000);
+      setTicker('无尽塔 <b>' + tm.layer + ' 层</b>首通奖励：金币 +' + fmt(tm.gold) + '、矿石 +' + tm.ore + '、技能书 +' + tm.books + (tm.essence ? '、菇灵精华 +' + tm.essence : ''));
     }
     applyStats({ healDelta: true }); /* 同伴/符文/新解锁条件可能改变上限 */
     if (cleared === D.TOTAL_STORY_STAGES) {

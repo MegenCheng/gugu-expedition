@@ -134,6 +134,7 @@
     var f = { atk: 0, hp: 0, def: 0, spd: 0, crit: 0 };
     var pctAtk = 0, pctHp = 0, critAdd = 0, critMultAdd = 0, lifesteal = 0, thorns = 0;
     var regenPct = 0, shieldBoost = 1, oilRegenMul = 1, oreMul = 1, harvestMul = 1;
+    var burstMultAdd = 0, burstGainMul = 1, shieldBreakPct = 0, normalDmgMul = 1, burnMul = 1, executeAdd = 0; /* v2.1：遗物 / 天赋新钩子 */
     var mul = { atk: 1, hp: 1, def: 1, spd: 1, dmgTaken: 1, skillDmg: 1, skillCd: 1, bossDmg: 1, goldMul: 1 };
     var setCounts = {}, setCount = 0, i;
     D.SETS.forEach(function (x) { setCounts[x.id] = 0; });
@@ -162,6 +163,12 @@
       if (mo.oilRegenMul) oilRegenMul *= mo.oilRegenMul;
       if (mo.oreMul) oreMul *= mo.oreMul;
       if (mo.harvestMul) harvestMul *= mo.harvestMul;
+      if (mo.burstMultAdd) burstMultAdd += mo.burstMultAdd;
+      if (mo.burstGainMul) burstGainMul *= mo.burstGainMul;
+      if (mo.shieldBreakPct) shieldBreakPct += mo.shieldBreakPct;
+      if (mo.normalDmgMul) normalDmgMul *= mo.normalDmgMul;
+      if (mo.burnMul) burnMul *= mo.burnMul;
+      if (mo.executeAdd) executeAdd += mo.executeAdd;
     }
 
     for (i = 0; i < D.SLOTS.length; i++) {
@@ -205,6 +212,17 @@
       var rn = D.RUNE_BY_KEY[runeArr[i]];
       if (rn) applyMods(rn.mods);
     }
+    /* v2.1：遗物（带代价的取舍型被动） */
+    var relicArr = Array.isArray(save.relics) ? save.relics : [];
+    for (i = 0; i < relicArr.length; i++) {
+      var rl = D.RELIC_BY_KEY[relicArr[i]];
+      if (rl) applyMods(rl.mods);
+    }
+    /* v2.1：菇灵觉醒天赋 */
+    var talMap = save.talents || {};
+    for (i = 0; i < D.TALENTS.length; i++) {
+      if (talMap[D.TALENTS[i].id]) applyMods(D.TALENTS[i].mods);
+    }
 
     /* 矿山科技与技能等级（M3） */
     var tech = (save.mine && save.mine.tech) || {};
@@ -238,8 +256,8 @@
     var atk = (B.atk + f.atk + LG.atk * lv) * (1 + pctAtk) * mul.atk;
     var hp = (B.hp + f.hp + LG.hp * lv) * (1 + pctHp) * mul.hp;
     var def = (B.def + f.def + LG.def * lv) * mul.def;
-    var spd = Math.min(4.5, (B.spd + f.spd) * mul.spd);
-    var crit = Math.min(0.85, B.crit + f.crit + critAdd);
+    var spd = Math.min(4.5, Math.max(0.2, (B.spd + f.spd) * mul.spd));
+    var crit = Math.min(0.85, Math.max(0, B.crit + f.crit + critAdd));
     var critMult = B.critMult + critMultAdd;
 
     return {
@@ -250,7 +268,9 @@
       bossDmg: round2(mul.bossDmg), goldMul: round2(mul.goldMul),
       lifesteal: round3(Math.min(0.3, lifesteal)), thorns: round2(thorns),
       hpRegenPct: round3(regenPct), shieldBoost: round2(shieldBoost),
-      oilRegenMul: round2(oilRegenMul), oreMul: round2(oreMul), harvestMul: round2(harvestMul)
+      oilRegenMul: round2(oilRegenMul), oreMul: round2(oreMul), harvestMul: round2(harvestMul),
+      normalDmgMul: round3(normalDmgMul), burstMultAdd: round2(burstMultAdd), burstGainMul: round3(burstGainMul),
+      shieldBreakPct: round3(shieldBreakPct), burnMul: round2(burnMul), executeAdd: round3(executeAdd)
     };
   }
 
@@ -304,8 +324,14 @@
     var B = D.BAL;
     return Math.round(B.expNeedBase * Math.pow(1 + B.expNeedLin * (level - 1), B.expNeedPow));
   }
-  function addExp(save, amount) {
-    if (save.level >= D.LEVEL_CAP) { save.exp = 0; return 0; }
+function addExp(save, amount) {
+  if (save.level >= D.LEVEL_CAP) {
+    save.exp = 0;
+    /* v2.1：满级后经验按 ESSENCE_RATE 转化为菇灵精华（用于觉醒天赋） */
+    var gain = Math.max(0, Math.floor(amount)) * (D.ESSENCE_RATE || 0);
+    if (gain > 0) save.essence = Math.max(0, Math.floor((Number(save.essence) || 0) + gain));
+    return 0;
+  }
     save.exp += Math.max(0, Math.floor(amount));
     var ups = 0;
     while (save.level < D.LEVEL_CAP && save.exp >= expNeed(save.level)) {
@@ -848,6 +874,84 @@
     return true;
   }
 
+  /* ================= v2.1：遗物（12 件 / 3 槽） ================= */
+  function relicSlotCount(save) {
+    var c = (save && save.cleared) || 0, n = 0;
+    for (var i = 0; i < D.RELIC_SLOTS_UNLOCK.length; i++) if (c >= D.RELIC_SLOTS_UNLOCK[i]) n++;
+    return n;
+  }
+  function relicUnlocked(save, relicOrKey) {
+    var r = typeof relicOrKey === 'string' ? D.RELIC_BY_KEY[relicOrKey] : relicOrKey;
+    return !!(r && typeof r.check === 'function' && r.check(save || {}));
+  }
+  function unlockedRelics(save) { return D.RELICS.filter(function (r) { return r.check(save || {}); }); }
+  function equippedRelics(save) {
+    var out = [], arr = (save && Array.isArray(save.relics)) ? save.relics : [], slots = relicSlotCount(save || {});
+    for (var i = 0; i < arr.length && i < slots; i++) { var r = D.RELIC_BY_KEY[arr[i]]; if (r) out.push({ slot: i, relic: r }); }
+    return out;
+  }
+  /* 清理非法/未解锁/越槽/重复遗物；与符文不同：不自动填充（带代价，由玩家选择） */
+  function sanitizeRelics(save) {
+    if (!save) return false;
+    var changed = false, i;
+    if (!Array.isArray(save.relics)) { save.relics = []; changed = true; }
+    while (save.relics.length < D.RELIC_SLOTS_UNLOCK.length) { save.relics.push(''); changed = true; }
+    if (save.relics.length > D.RELIC_SLOTS_UNLOCK.length) { save.relics.length = D.RELIC_SLOTS_UNLOCK.length; changed = true; }
+    var slots = relicSlotCount(save);
+    for (i = 0; i < save.relics.length; i++) {
+      var k = save.relics[i];
+      if (!k) continue;
+      if (i >= slots || !D.RELIC_BY_KEY[k] || !relicUnlocked(save, k) || save.relics.indexOf(k) !== i) { save.relics[i] = ''; changed = true; }
+    }
+    return changed;
+  }
+  /* 把已解锁遗物装到第 idx 槽（'' = 卸下）；若已在别槽则两槽互换 */
+  function equipRelic(save, idx, key) {
+    if (!save) return false;
+    if (!Array.isArray(save.relics)) sanitizeRelics(save);
+    var slots = relicSlotCount(save);
+    if (!(idx >= 0 && idx < slots)) return false;
+    key = key || '';
+    if (key && !relicUnlocked(save, key)) return false;
+    var cur = save.relics[idx] || '';
+    if (cur === key) return false;
+    if (key) {
+      var other = save.relics.indexOf(key);
+      if (other >= 0 && other < slots) save.relics[other] = cur;
+    }
+    save.relics[idx] = key;
+    return true;
+  }
+
+  /* ================= v2.1：菇灵觉醒（Lv.60 天赋） ================= */
+  function talentUnlocked(save) { return !!save && (save.level || 1) >= D.TALENT_UNLOCK_LV; }
+  function talentCount(save) {
+    var t = (save && save.talents) || {}, n = 0;
+    for (var i = 0; i < D.TALENTS.length; i++) if (t[D.TALENTS[i].id]) n++;
+    return n;
+  }
+  /* 天赋状态：owned 已参悟 / level 未到 Lv.60 / prime 前置未参悟 / poor 精华不足 / ok 可参悟 */
+  function talentState(save, t) {
+    var def = typeof t === 'string' ? D.TALENT_BY_ID[t] : t;
+    if (!def) return 'level';
+    var own = (save && save.talents) || {};
+    if (own[def.id]) return 'owned';
+    if (!talentUnlocked(save)) return 'level';
+    if (def.need && !own[def.need]) return 'prime';
+    if (((save && save.essence) || 0) < def.cost) return 'poor';
+    return 'ok';
+  }
+  function buyTalent(save, id) {
+    var def = D.TALENT_BY_ID[id];
+    if (!save || !def) return { ok: false, reason: 'key', cost: 0 };
+    var st = talentState(save, def);
+    if (st !== 'ok') return { ok: false, reason: st, cost: def.cost, need: def.need || '' };
+    if (!save.talents) save.talents = {};
+    save.essence = Math.max(0, Math.floor(Number(save.essence) || 0) - def.cost);
+    save.talents[def.id] = 1;
+    return { ok: true, id: def.id, cost: def.cost, essence: save.essence };
+  }
+
   /* ================= v1.7：2 倍速 / 构筑预设 ================= */
   function canFast(save) { return !!save && (save.cleared || 0) >= D.SPEED2_UNLOCK_CLEARED; }
   function speedMul(save) { return canFast(save) && save.fast ? 2 : 1; }
@@ -1008,7 +1112,8 @@
       layer: layer,
       gold: Math.round(stageClearGold(cleared) * 12),
       ore: 20 + Math.floor(layer / 5),
-      books: layer % 20 === 0 ? 2 : 1
+      books: layer % 20 === 0 ? 2 : 1,
+      essence: layer * (D.TOWER_MILESTONE_ESSENCE || 0)
     };
   }
 
@@ -1034,7 +1139,8 @@
       ach: {}, life: { harvest: 0, digs: 0, dungeon: 0 },
       flags: { myth: false, set6: false, enh20: false, setFire6: false, setThorn6: false },
       sound: true, music: true, guideStep: 0, lastTime: now,
-      nextUid: 1, fast: false, setProtect: true, presets: [null, null, null]
+      nextUid: 1, fast: false, setProtect: true, presets: [null, null, null],
+      relics: ['', '', ''], essence: 0, talents: {} /* v2.1：遗物 / 菇灵精华 / 觉醒天赋 */
     };
   }
 
@@ -1207,6 +1313,17 @@
       for (var rni = 0; rni < D.RUNE_SLOTS_UNLOCK.length; rni++) s.runes[rni] = typeof raw.runes[rni] === 'string' ? raw.runes[rni] : '';
     }
     autoFillRunes(s);
+    /* ===== v2.1：遗物 / 菇灵精华 / 觉醒天赋 ===== */
+    s.essence = Math.max(0, Math.floor(Number(raw.essence) || 0));
+    if (raw.talents && typeof raw.talents === 'object') {
+      for (var tki = 0; tki < D.TALENTS.length; tki++) {
+        if (raw.talents[D.TALENTS[tki].id]) s.talents[D.TALENTS[tki].id] = 1;
+      }
+    }
+    if (Array.isArray(raw.relics)) {
+      for (var rli = 0; rli < D.RELIC_SLOTS_UNLOCK.length; rli++) s.relics[rli] = typeof raw.relics[rli] === 'string' ? raw.relics[rli] : '';
+    }
+    sanitizeRelics(s);
     if (raw.music === false) s.music = false; else s.music = true;
     /* 老档（v<4）跳过新增的第 4 步引导（背包提示） */
     if ((raw.v || 0) < 4 && s.guideStep === 3) s.guideStep = 4;
@@ -1632,6 +1749,8 @@
     skillUpCost: skillUpCost, upgradeSkill: upgradeSkill, achStatus: achStatus, claimAch: claimAch, applyReward: applyReward,
     classSkillPool: classSkillPool, skillSlotCount: skillSlotCount, equippedSkills: equippedSkills, autoFillSkills: autoFillSkills, equipSkill: equipSkill,
     runeSlotCount: runeSlotCount, runeUnlocked: runeUnlocked, unlockedRunes: unlockedRunes, equippedRunes: equippedRunes, autoFillRunes: autoFillRunes, equipRune: equipRune,
+    relicSlotCount: relicSlotCount, relicUnlocked: relicUnlocked, unlockedRelics: unlockedRelics, equippedRelics: equippedRelics, sanitizeRelics: sanitizeRelics, equipRelic: equipRelic,
+    talentUnlocked: talentUnlocked, talentCount: talentCount, talentState: talentState, buyTalent: buyTalent,
     rollSetId: rollSetId, teamSize: teamSize, bagCapacity: bagCapacity, bagUpgradeInfo: bagUpgradeInfo, upgradeBag: upgradeBag, towerMilestoneReward: towerMilestoneReward,
     bagItems: bagItems, autoSalvageLine: autoSalvageLine, setAutoSalvage: setAutoSalvage, dropAutoSalvaged: dropAutoSalvaged,
     powerWithEquip: powerWithEquip, previewBagItem: previewBagItem, bagTryAdd: bagTryAdd, resolveDrop: resolveDrop,

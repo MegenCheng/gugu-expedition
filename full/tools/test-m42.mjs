@@ -143,11 +143,11 @@ ok(up2.cap === 2 && up2.top.indexOf('/ 96') >= 0 && up2.banner.indexOf('96 格')
 ok(up2.ore === oreBefore - 200 && up2.persisted === 2, '扩容扣 200 矿石并落盘 cap=2', { oreBefore, ore: up2.ore, persisted: up2.persisted });
 await click('#modalBody #mOk'); await sleep(220);
 
-/* 成就 30 + 新成就可领取（烈焰齐鸣 / 三人同行 / 满载而归 / 守财奴 / 符文入门 等） */
+/* 成就 34 + 新成就可领取（烈焰齐鸣 / 三人同行 / 满载而归 / 守财奴 / 符文入门 等） */
 ok((await ev(`document.getElementById('badgeAch').textContent`)) !== '', '成就角标显示可领取数量');
 await click('#btnAch'); await sleep(360);
 let ach = await js(`(function(){ var rows = Array.from(document.querySelectorAll('.ach-row')); var claim = rows.filter(function(r){ return r.querySelector('.ach-btn'); }).map(function(r){ return (r.querySelector('.ach-name')||{innerText:''}).innerText; }); return { title: modalTitle.textContent, total: rows.length, claim: claim, hasNew: ['烈焰齐鸣', '三人同行', '满载而归', '守财奴'].every(function(n){ return rows.some(function(r){ return r.textContent.indexOf(n) >= 0; }); }) }; })()`);
-ok(ach.title === '成就' && ach.total === 32 && ach.hasNew, '成就弹窗 32 项，含新成就', { total: ach.total, hasNew: ach.hasNew });
+ok(ach.title === '成就' && ach.total === 34 && ach.hasNew, '成就弹窗 34 项，含新成就', { total: ach.total, hasNew: ach.hasNew });
 ok(ach.claim.indexOf('烈焰齐鸣') >= 0 && ach.claim.indexOf('三人同行') >= 0 && ach.claim.indexOf('满载而归') >= 0 && ach.claim.indexOf('守财奴') >= 0, '新成就达成后可领取', ach.claim);
 await shot('m42-05-ach30.png');
 await click('#modalBody #mOk'); await sleep(220);

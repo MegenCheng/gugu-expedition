@@ -200,7 +200,7 @@ await click('#modalBody #mOk'); await sleep(200);
 await click('#btnChar'); await sleep(350);
 const skill0 = await snap();
 const canUp = await ev(`!document.getElementById('btnSkillUp').disabled`);
-ok(await ev(`document.querySelectorAll('.char-res span').length`) === 4 && canUp, '人物面板显示资源条且技能可升级');
+ok(await ev(`document.querySelectorAll('.char-res span').length`) === 5 && await ev(`document.querySelector('.char-res').innerText.indexOf('菇灵精华') >= 0`) && canUp, '人物面板显示资源条（含 v2.1 菇灵精华）且技能可升级');
 await shot('m3-12-char.png');
 await click('#btnSkillUp'); await sleep(300);
 const skill1 = await snap();

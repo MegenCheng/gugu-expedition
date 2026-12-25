@@ -900,7 +900,7 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(r20 && r20.layer === 20 && r20.books === 2 && r20.gold > r10.gold, 'tower 20 milestone gives 2 books & more gold');
   ok(r100 && r100.layer === 100 && r100.ore > r10.ore, 'tower 100 milestone scales ore');
 
-  ok(D.ACHIEVEMENTS.length === 32, '32 achievements');
+  ok(D.ACHIEVEMENTS.length === 34, '34 achievements (32 + v2.1 relic3/awaken3)');
   const get = id => D.ACHIEVEMENTS.find(a => a.id === id);
   const s = L.newSave(1000);
   ok(['lamp300', 'stage60', 'stage150', 'stage200', 'rune3', 'runeAll', 'setFire6', 'setThorn6', 'partner8', 'team3', 'bag96', 'bagLock10'].every(id => !!get(id)), '12 new achievements registered');
@@ -1404,6 +1404,134 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(sum[0].name === '冒险者1' && sum[0].clsName === '见习者' && sum[2].name === '射手' && sum[2].clsName === '射手' && sum[2].level === 10 && sum[2].stage === 18 && sum[2].stageText === L.stageLabel(18) && sum[2].gold === 4567 && sum[2].avatar === 'avatar_archer', 'rosterSummary 字段（职业名/等级/关卡/金币/头像键）');
   const sumP = L.rosterSummary(p6);
   ok(sumP[0].avatar === 'avatar_novice' && sumP[0].stageText === L.stageLabel(1), 'rosterSummary 初始角色');
+}
+
+// 46) v2.1 遗物（12 件 / 3 槽）与菇灵觉醒（Lv.60 精华 + 9 天赋）
+{
+  ok(D.RELIC_SLOTS_UNLOCK.join(',') === '30,60,90' && D.RELICS.length === 12 && D.RELICS.every(r => r.key && r.name && r.desc && r.need && typeof r.check === 'function' && r.mods), '12 relics well-formed & 3 slots at 30/60/90');
+  ok(D.RELICS.every(r => r.check(L.newSave(1000)) === false), 'no relic unlocked on fresh save');
+  ok(D.TALENTS.length === 9 && D.TALENT_BRANCHES.length === 3 && D.TALENTS.every(t => D.TALENT_BY_ID[t.id] && D.TALENT_BY_BRANCH[t.branch].indexOf(t) >= 0), '9 talents in 3 branches');
+
+  const s = L.newSave(1000);
+  ok(s.relics.join('|') === '||' && s.essence === 0 && Object.keys(s.talents).length === 0, 'newSave has relics/essence/talents defaults');
+  ok(L.relicSlotCount(s) === 0 && L.equippedRelics(s).length === 0, 'fresh save has no relic slots');
+  ok(L.equipRelic(s, 0, 'bloodcup') === false, 'reject relic when slot locked');
+
+  s.cleared = 30;
+  ok(L.relicSlotCount(s) === 1, 'cleared 30 unlocks 1 relic slot');
+  ok(L.relicUnlocked(s, 'feather') === false && L.relicUnlocked(s, 'glutton') === false, 'relics stay locked below their conditions');
+  s.cleared = 50;
+  ok(L.relicUnlocked(s, 'feather') === true && L.relicUnlocked(s, 'glutton') === false && L.unlockedRelics(s).length === 3, 'bloodcup/ember/feather unlocked at cleared 50 (glutton not yet)');
+  ok(L.relicUnlocked({ cleared: 0, chBest: { dps: 'S', survive: '', bossrush: '', restrict: '' } }, 'warden') === true && L.relicUnlocked({ cleared: 0, chBest: { dps: 'A', survive: '' } }, 'warden') === false, 'warden unlocked by any trial S rating');
+  ok(L.relicUnlocked({ life: { digs: 50, harvest: 0 }, totalLamps: 0 }, 'bulwark') === true && L.relicUnlocked({ life: { digs: 49, harvest: 0 }, totalLamps: 0 }, 'bulwark') === false, 'bulwark needs 50 digs');
+  ok(L.relicUnlocked({ life: { digs: 0, harvest: 30 }, totalLamps: 0 }, 'seed') === true && L.relicUnlocked({ life: { digs: 0, harvest: 29 }, totalLamps: 0 }, 'seed') === false, 'seed needs 30 harvests');
+  ok(L.relicUnlocked({ totalLamps: 500 }, 'cinder') === true && L.relicUnlocked({ totalLamps: 499 }, 'cinder') === false, 'cinder needs 500 lamps');
+  ok(L.relicUnlocked({ cleared: 45 }, 'ember') && L.relicUnlocked({ cleared: 65 }, 'glutton') && L.relicUnlocked({ cleared: 100 }, 'finale') && !L.relicUnlocked({ cleared: 99 }, 'finale'), 'relic cleared thresholds');
+
+  ok(L.equipRelic(s, 0, 'feather') === true && s.relics[0] === 'feather', 'equip unlocked relic in slot 0');
+  ok(L.equipRelic(s, 0, 'finale') === false && s.relics[0] === 'feather', 'reject locked relic');
+  ok(L.equipRelic(s, 0, 'nope') === false && L.equipRelic(s, 1, 'bloodcup') === false, 'reject unknown relic / locked slot');
+  ok(L.equipRelic(s, 0, '') === true && s.relics[0] === '', 'unequip relic with empty key');
+
+  s.cleared = 100; s.life.digs = 50; s.life.harvest = 30; s.totalLamps = 500; s.chBest.dps = 'S';
+  ok(L.relicSlotCount(s) === 3 && L.unlockedRelics(s).length === 12, 'cleared 100 unlocks 3 slots & all 12 relics unlockable');
+  ok(L.equipRelic(s, 0, 'ember') && L.equipRelic(s, 1, 'warden'), 'equip two relics');
+  ok(L.equipRelic(s, 1, 'ember') && s.relics[0] === 'warden' && s.relics[1] === 'ember', 'equip relic already in another slot swaps');
+  const eqR = L.equippedRelics(s);
+  ok(eqR.length === 2 && eqR[0].slot === 0 && eqR[0].relic.key === 'warden' && eqR[1].slot === 1 && eqR[1].relic.key === 'ember', 'equippedRelics lists slots');
+
+  /* computeStats：新钩子默认值 / 各遗物效果与代价 */
+  const pick = (keys) => { const x = L.newSave(1000); x.cleared = 100; x.level = 60; x.relics = ['', '', '']; keys.forEach((k, i) => { x.relics[i] = k; }); return L.computeStats(x); };
+  const stP = pick([]);
+  ok(stP.burstMultAdd === 0 && stP.burstGainMul === 1 && stP.shieldBreakPct === 0 && stP.normalDmgMul === 1 && stP.burnMul === 1 && stP.executeAdd === 0, 'relic hook defaults in computeStats');
+  const stB = pick(['bloodcup']);
+  ok(approx(stB.lifesteal, 0.05) && stB.hp === Math.round(stP.hp * 0.9), 'bloodcup: +5% lifesteal, hp -10%');
+  const stE = pick(['ember']);
+  ok(approx(stE.burstMultAdd, 1.0) && approx(stE.burstGainMul, 0.85), 'ember: burst +1.0 mult, gain x0.85');
+  const stW = pick(['warden']);
+  ok(approx(stW.shieldBoost, 1.4) && approx(stW.shieldBreakPct, 0.08), 'warden: shield +40%, break pct 0.08');
+  const stF = pick(['feather']);
+  ok(approx(stF.spd, 1.12) && approx(stF.crit, 0.10), 'feather: spd +12%, crit -5%');
+  const stG = pick(['glutton']);
+  ok(approx(stG.goldMul, 1.30) && approx(stG.oilRegenMul, 0.90), 'glutton: gold +30%, oil regen -10%');
+  const stT = pick(['thorncrown']);
+  ok(approx(stT.thorns, 0.50) && approx(stT.dmgTaken, 1.08), 'thorncrown: thorns +50%, dmgTaken +8%');
+  const stH = pick(['hourglass']);
+  ok(approx(stH.skillCd, 0.82) && stH.skillDmg < stP.skillDmg, 'hourglass: skill cd -18%, skill dmg -8%');
+  const stHu = pick(['hunter']);
+  ok(approx(stHu.bossDmg, 1.35) && approx(stHu.normalDmgMul, 0.94), 'hunter: boss dmg +35%, normal dmg x0.94');
+  const stFi = pick(['finale']);
+  ok(approx(stFi.executeAdd, 0.10), 'finale: execute threshold +10%');
+  const stBu = pick(['bulwark']);
+  ok(stBu.def > stP.def && approx(stBu.spd, 0.92), 'bulwark: def +60%, spd -8%');
+  const stSe = pick(['seed']);
+  ok(approx(stSe.hpRegenPct, 0.01) && stSe.atk < stP.atk, 'seed: regen 1%/s, atk -8%');
+  const stCi = pick(['cinder']);
+  ok(approx(stCi.burnMul, 1.6), 'cinder: burn x1.6');
+  ok(approx(stF.crit, 0.10) && stF.crit >= 0, 'crit stays within sane bounds under relic penalty');
+
+  /* 清洗 / 旧档 / 导出兼容 */
+  const raw = L.newSave(1000); raw.cleared = 50; raw.relics = ['feather', 'feather', 'feather'];
+  const san = L.sanitizeSave(raw, 1000);
+  ok(san.relics.join('|') === 'feather||', 'sanitizeRelics drops out-of-slot & duplicate relics');
+  const raw2 = L.newSave(1000); raw2.cleared = 30; raw2.relics = ['glutton', '', ''];
+  ok(L.sanitizeSave(raw2, 1000).relics.join('|') === '||', 'sanitizeRelics drops locked relic');
+  const mig = L.sanitizeSave({ v: 6, stage: 12, level: 8 }, 1000);
+  ok(mig.relics.join('|') === '||' && mig.essence === 0 && Object.keys(mig.talents).length === 0, 'old save gets relics/essence/talents defaults');
+  const badTal = L.newSave(1000); badTal.talents = { blade1: 1, fake: 1, guard2: true, blade2: 0 };
+  const sanTal = L.sanitizeSave(badTal, 1000);
+  ok(sanTal.talents.blade1 === 1 && sanTal.talents.guard2 === 1 && !sanTal.talents.fake && !sanTal.talents.blade2, 'sanitize keeps only valid talents');
+  const neg = L.sanitizeSave({ v: 6, stage: 5, level: 1, essence: -50, relics: 'x' }, 1000);
+  ok(neg.essence === 0 && neg.relics.length === 3, 'sanitize clamps essence & normalizes relic array');
+
+  /* 菇灵觉醒：门槛 / 前置 / 扣费 / 属性 */
+  const t = L.newSave(1000); t.essence = 100000;
+  ok(L.talentUnlocked(t) === false && L.talentState(t, 'blade1') === 'level' && L.talentState(t, 'blade2') === 'level', 'talents locked below Lv.60');
+  ok(L.buyTalent(t, 'blade1').ok === false && L.buyTalent(t, 'blade1').reason === 'level' && t.essence === 100000, 'buyTalent rejects below Lv.60');
+  t.level = 60;
+  ok(L.talentUnlocked(t) === true && L.talentState(t, 'blade1') === 'ok' && L.talentState(t, 'blade2') === 'prime', 'Lv.60 unlocks tier1; tier2 gated by prereq');
+  const b1 = L.buyTalent(t, 'blade1');
+  ok(b1.ok && t.talents.blade1 === 1 && t.essence === 99600 && L.talentCount(t) === 1, 'buyTalent deducts essence & marks owned');
+  ok(L.buyTalent(t, 'blade1').ok === false && L.talentState(t, 'blade1') === 'owned', 'cannot buy same talent twice');
+  t.essence = 100;
+  ok(L.talentState(t, 'blade2') === 'poor' && L.buyTalent(t, 'blade2').reason === 'poor' && t.talents.blade2 === undefined, 'talent rejected when essence is insufficient');
+  t.essence = 2000;
+  const b2 = L.buyTalent(t, 'blade2');
+  ok(b2.ok && t.essence === 800 && t.talents.blade2 === 1, 'buyTalent tier2 after prereq');
+  ok(L.buyTalent(t, 'nope').ok === false && L.buyTalent(t, 'nope').reason === 'key', 'buyTalent rejects unknown id');
+
+  const allT = L.newSave(1000); allT.level = 60; allT.essence = 99999;
+  D.TALENTS.forEach(x => { L.buyTalent(allT, x.id); });
+  ok(L.talentCount(allT) === 9 && allT.essence === 99999 - 13800, 'all 9 talents cost 13800 essence');
+  const stAll = L.computeStats(allT), stPlain = L.computeStats(Object.assign(L.newSave(1000), { level: 60 }));
+  ok(stAll.atk > stPlain.atk && stAll.hp > stPlain.hp && stAll.def > stPlain.def, 'talents boost atk/hp/def');
+  ok(stAll.bossDmg > stPlain.bossDmg && stAll.skillDmg > stPlain.skillDmg && stAll.skillCd < stPlain.skillCd && stAll.dmgTaken < stPlain.dmgTaken, 'talents boost bossDmg/skillDmg/skillCd/dmgTaken');
+  ok(approx(stAll.hpRegenPct, 0.008) && approx(stAll.shieldBoost, 1.2) && approx(stAll.goldMul, 1.15) && approx(stAll.oilRegenMul, 1.2) && approx(stAll.burstMultAdd, 0.5) && approx(stAll.burstGainMul, 1.15), 'tier3 talent hooks in stats');
+  ok(L.power(stAll) > L.power(stPlain), 'talents increase power');
+
+  /* Lv.60 经验转精华 / 塔里程碑精华 */
+  const cap = L.newSave(1000); cap.level = 60; cap.exp = 0; cap.essence = 10;
+  ok(L.addExp(cap, 1000) === 0 && cap.exp === 0 && cap.essence === 260, 'Lv.60 exp converts to essence at 25%');
+  const cap2 = L.newSave(1000); cap2.level = 59; cap2.essence = 0;
+  L.addExp(cap2, 10); ok(cap2.essence === 0 && cap2.level >= 59, 'below Lv.60 does not convert exp');
+  const r10 = L.towerMilestoneReward(110);
+  ok(r10 && r10.essence === 250, 'tower milestone gives essence layer×25');
+  ok(L.towerMilestoneReward(120).essence === 500, 'tower milestone essence scales with layer');
+
+  /* 成就 34 / 新增 relic3 + awaken3 */
+  ok(D.ACHIEVEMENTS.length === 34, '34 achievements incl. v2.1');
+  const get = id => D.ACHIEVEMENTS.find(a => a.id === id);
+  const ac = L.newSave(1000);
+  ok(L.achStatus(ac, get('relic3')) === 'locked' && L.achStatus(ac, get('awaken3')) === 'locked', 'v2.1 achievements locked on fresh save');
+  ac.cleared = 100; ac.relics = ['bloodcup', 'ember', 'warden']; ac.level = 60; ac.talents = { blade1: 1, guard1: 1, fort1: 1 };
+  ok(L.achStatus(ac, get('relic3')) === 'claim' && L.achStatus(ac, get('awaken3')) === 'claim', 'relic3 / awaken3 claimable');
+  ac.relics = ['bloodcup', '', '']; ac.talents = { blade1: 1, guard1: 1 };
+  ok(L.achStatus(ac, get('relic3')) === 'locked' && L.achStatus(ac, get('awaken3')) === 'locked', 'relic3 / awaken3 require 3 each');
+
+  /* GUGU7 往返保留新字段 */
+  const p = L.newProfile(1000); p.slots[0].cleared = 100; p.slots[0].level = 60; p.slots[0].essence = 1234; p.slots[0].chBest.dps = 'S'; p.slots[0].relics = ['ember', 'warden', '']; p.slots[0].talents = { blade1: 1, fort1: 1 };
+  const dec = L.decodeProfileCode(L.encodeProfile(p));
+  ok(dec && dec.kind === 'profile' && dec.profile.slots[0].relics.join('|') === 'ember|warden|' && dec.profile.slots[0].essence === 1234 && dec.profile.slots[0].talents.blade1 === 1 && dec.profile.slots[0].talents.fort1 === 1, 'GUGU7 roundtrip keeps relics/essence/talents');
 }
 
 console.log(`\n单元测试：${pass} 通过，${fail} 失败`);

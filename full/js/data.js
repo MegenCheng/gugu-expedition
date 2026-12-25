@@ -282,6 +282,78 @@
   D.CH_DPS_TIER = { S: 1.15, A: 1.0, B: 0.85, C: 0.65 };
   D.CH_BOSS_HP_CAP = 0; /* 预留 */
 
+  /* ================= v2.1：遗物（12 件 / 3 槽） ================= */
+  D.RELIC_SLOTS_UNLOCK = [30, 60, 90]; /* 通关第 30 / 60 / 90 关解锁 3 个遗物槽 */
+  D.RELICS = [
+    { key: 'bloodcup',   name: '血杯',     glyph: '血', color: '#e0503d', need: '通关第 40 关',
+      desc: '吸血 +5%，但最大生命 -10%', mods: { lifestealAdd: 0.05, hpMul: 0.90 },
+      check: function (s) { return (s.cleared || 0) >= 40; } },
+    { key: 'ember',      name: '余烬之心', glyph: '烬', color: '#ff8a3d', need: '通关第 45 关',
+      desc: '灯焰爆发倍率 +1.0（3.5→4.5），但灯焰充能速度 -15%', mods: { burstMultAdd: 1.0, burstGainMul: 0.85 },
+      check: function (s) { return (s.cleared || 0) >= 45; } },
+    { key: 'warden',     name: '守夜灯',   glyph: '灯', color: '#3bb6d9', need: '任意试炼获得 S 评级',
+      desc: '护盾量 +40%；护盾被击破时对全体敌人造成最大生命 8% 的伤害',
+      mods: { shieldBoost: 1.4, shieldBreakPct: 0.08 },
+      check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.some(function (c) { return b[c.key] === 'S'; }); } },
+    { key: 'feather',    name: '疾风羽',   glyph: '羽', color: '#4fb8e8', need: '通关第 50 关',
+      desc: '攻速 +12%，但暴击率 -5%', mods: { spdMul: 1.12, critAdd: -0.05 },
+      check: function (s) { return (s.cleared || 0) >= 50; } },
+    { key: 'glutton',    name: '贪食袋',   glyph: '袋', color: '#e0a52a', need: '通关第 65 关',
+      desc: '金币获取 +30%，但灯油恢复速度 -10%', mods: { goldMul: 1.30, oilRegenMul: 0.90 },
+      check: function (s) { return (s.cleared || 0) >= 65; } },
+    { key: 'thorncrown', name: '荆棘冠冕', glyph: '棘', color: '#2f9e62', need: '通关第 70 关',
+      desc: '反伤 +50%，但受到伤害 +8%', mods: { thornsAdd: 0.50, dmgTakenMul: 1.08 },
+      check: function (s) { return (s.cleared || 0) >= 70; } },
+    { key: 'hourglass',  name: '秘术沙漏', glyph: '漏', color: '#9b59f5', need: '通关第 80 关',
+      desc: '技能冷却 -18%，但技能伤害 -8%', mods: { skillCdMul: 0.82, skillDmgMul: 0.92 },
+      check: function (s) { return (s.cleared || 0) >= 80; } },
+    { key: 'hunter',     name: '猎手印记', glyph: '猎', color: '#b06fe0', need: '通关第 85 关',
+      desc: '对 BOSS 伤害 +35%，但对普通怪伤害 -6%', mods: { bossDmgMul: 1.35, normalDmgMul: 0.94 },
+      check: function (s) { return (s.cleared || 0) >= 85; } },
+    { key: 'finale',     name: '终焉印记', glyph: '终', color: '#ff4d5e', need: '通关第 100 关',
+      desc: '斩杀阈值 +10%（生命低于 45% 即触发斩杀）', mods: { executeAdd: 0.10 },
+      check: function (s) { return (s.cleared || 0) >= 100; } },
+    { key: 'bulwark',    name: '磐石徽记', glyph: '磐', color: '#6f8299', need: '累计挖矿 50 次',
+      desc: '防御 +60%，但攻速 -8%', mods: { defMul: 1.60, spdMul: 0.92 },
+      check: function (s) { return ((s.life && s.life.digs) || 0) >= 50; } },
+    { key: 'seed',       name: '复苏之种', glyph: '种', color: '#5ee08a', need: '累计收获 30 次',
+      desc: '每秒回复 1% 最大生命，但攻击 -8%', mods: { hpRegenPct: 0.010, atkMul: 0.92 },
+      check: function (s) { return ((s.life && s.life.harvest) || 0) >= 30; } },
+    { key: 'cinder',     name: '灼热核心', glyph: '核', color: '#ff7a2d', need: '累计点灯 500 次',
+      desc: '灼烧伤害 +60%', mods: { burnMul: 1.60 },
+      check: function (s) { return (s.totalLamps || 0) >= 500; } }
+  ];
+  D.RELIC_BY_KEY = {};
+  D.RELICS.forEach(function (r) { D.RELIC_BY_KEY[r.key] = r; });
+
+  /* ================= v2.1：菇灵觉醒（Lv.60 后经验转精华 → 9 天赋） ================= */
+  D.TALENT_UNLOCK_LV = 60;
+  D.ESSENCE_RATE = 0.25;          /* Lv.60 后击杀经验转化为菇灵精华的比例 */
+  D.TOWER_MILESTONE_ESSENCE = 25; /* 无尽塔里程碑：每层另给 25 精华（层数 × 25） */
+  D.TALENT_BRANCHES = [
+    { key: 'blade',   name: '锋', title: '锋之悟', color: '#f0652f', bg: '#ffe7dc', desc: '攻击 · 技能 · 首领' },
+    { key: 'guard',   name: '守', title: '守之悟', color: '#2f9e62', bg: '#dff3e4', desc: '生命 · 防御 · 回复' },
+    { key: 'fortune', name: '富', title: '富之悟', color: '#d99a12', bg: '#fff1c9', desc: '金币 · 灯油 · 灯焰' }
+  ];
+  D.TALENT_BY_BRANCH = {};
+  D.TALENT_BRANCHES.forEach(function (b) { D.TALENT_BY_BRANCH[b.key] = []; });
+  D.TALENTS = [
+    { id: 'blade1', branch: 'blade',   tier: 1, name: '锋刃',     desc: '攻击 +8%',                       cost: 400,  mods: { atkMul: 1.08 } },
+    { id: 'blade2', branch: 'blade',   tier: 2, name: '破势',     desc: '对 BOSS 伤害 +15%',              cost: 1200, need: 'blade1', mods: { bossDmgMul: 1.15 } },
+    { id: 'blade3', branch: 'blade',   tier: 3, name: '终式',     desc: '技能伤害 +12%，技能冷却 -6%',     cost: 3000, need: 'blade2', mods: { skillDmgMul: 1.12, skillCdMul: 0.94 } },
+    { id: 'guard1', branch: 'guard',   tier: 1, name: '根性',     desc: '生命 +10%',                       cost: 400,  mods: { hpMul: 1.10 } },
+    { id: 'guard2', branch: 'guard',   tier: 2, name: '铁壁',     desc: '防御 +20%，受到伤害 -5%',         cost: 1200, need: 'guard1', mods: { defMul: 1.20, dmgTakenMul: 0.95 } },
+    { id: 'guard3', branch: 'guard',   tier: 3, name: '回生',     desc: '每秒回复 0.8% 生命，护盾量 +20%', cost: 3000, need: 'guard2', mods: { hpRegenPct: 0.008, shieldBoost: 1.20 } },
+    { id: 'fort1',  branch: 'fortune', tier: 1, name: '拾荒',     desc: '金币获取 +15%',                   cost: 400,  mods: { goldMul: 1.15 } },
+    { id: 'fort2',  branch: 'fortune', tier: 2, name: '精炼',     desc: '灯油恢复速度 +20%',               cost: 1200, need: 'fort1', mods: { oilRegenMul: 1.20 } },
+    { id: 'fort3',  branch: 'fortune', tier: 3, name: '灯焰精通', desc: '灯焰爆发倍率 +0.5，灯焰充能 +15%', cost: 3000, need: 'fort2', mods: { burstMultAdd: 0.5, burstGainMul: 1.15 } }
+  ];
+  D.TALENT_BY_ID = {};
+  D.TALENTS.forEach(function (t) {
+    D.TALENT_BY_ID[t.id] = t;
+    if (D.TALENT_BY_BRANCH[t.branch]) D.TALENT_BY_BRANCH[t.branch].push(t);
+  });
+
   /* 同伴：共 4 只，首次击败对应关卡的 BOSS 解锁，可上阵 2 只 */
   D.COMPANIONS = [
     { key: 'miner',  name: '矿工菇', desc: '金币获取 +20%',           mods: { goldMul: 1.2 },                  unlockStage: 5,  unlockShort: '第 5 关 BOSS' },
@@ -404,7 +476,10 @@
     { id: 'bagLock10', name: '守财奴',    desc: '背包内锁定 10 件装备',            reward: { ore: 100 },            check: function (s) { return !!(s.bag && s.bag.items && s.bag.items.filter(function (i) { return i.lock; }).length >= 10); } },
     /* ===== v1.8 新增 2 项（30 → 32） ===== */
     { id: 'chS',      name: '试炼之星',   desc: '任意试炼获得 S 评级',             reward: { gold: 1000, ore: 50 },  check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.some(function (c) { return b[c.key] === 'S'; }); } },
-    { id: 'chAllS',   name: '全能试炼者', desc: '四项试炼全部获得 S 评级',         reward: { books: 3, ore: 150 },   check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.every(function (c) { return b[c.key] === 'S'; }); } }
+    { id: 'chAllS',   name: '全能试炼者', desc: '四项试炼全部获得 S 评级',         reward: { books: 3, ore: 150 },   check: function (s) { var b = s.chBest || {}; return D.CHALLENGES.every(function (c) { return b[c.key] === 'S'; }); } },
+    /* ===== v2.1 新增 2 项（32 -> 34） ===== */
+    { id: 'relic3',   name: '遗物收藏家', desc: '同时装备 3 件遗物',               reward: { gold: 888, ore: 40 },  check: function (s) { return (s.relics || []).filter(Boolean).length >= 3; } },
+    { id: 'awaken3',  name: '觉醒者',     desc: '参悟 3 个菇灵天赋',               reward: { books: 2, ore: 80 },   check: function (s) { var t = s.talents || {}; return D.TALENTS.filter(function (x) { return t[x.id]; }).length >= 3; } }
   ];
 
   GG.data = D;

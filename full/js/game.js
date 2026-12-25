@@ -133,7 +133,8 @@
     if (burstGuard || B.phase !== 'fight') return;
     var h = B.hero, max = D.BURST.max;
     if (!(n > 0) || h.rage >= max) return;
-    h.rage = Math.min(max, h.rage + n);
+    var gm = stats().burstGainMul || 1; /* v2.1：余烬之心 / 灯焰精通（充能倍率） */
+    h.rage = Math.min(max, h.rage + n * gm);
     if (h.rage >= max) h.rageAuto = 0;
   }
   function damageEnemy(e, dmg, crit, kind) {
@@ -143,7 +144,7 @@
     var final = Math.max(1, Math.round(dmg));
     e.hp -= final;
     e.flash = 0.12;
-    var numColor = crit ? '#ffcf3f' : (kind === 'burn' ? '#ff9f43' : ((kind === 'skill' || kind === 'burst') ? '#fff0b8' : '#ffffff'));
+    var numColor = crit ? '#ffcf3f' : (kind === 'burn' ? '#ff9f43' : (kind === 'relic' ? '#8fd3ff' : ((kind === 'skill' || kind === 'burst') ? '#fff0b8' : '#ffffff')));
     addNum(e.x + rand(-5, 5), enemyCenterY(e) - 26 * enemySize(e), fmt(final), numColor,
       crit ? 18 : ((kind === 'skill' || kind === 'burst') ? 14 : kind === 'burn' ? 11 : 13), crit);
     if (crit) {
@@ -177,7 +178,7 @@
 
   /* v1.8 词缀·荆棘甲反弹：独立结算，不经防御/减伤、不触发英雄反伤与任何回调；先扣护盾再扣血 */
   function reflectToHero(af, final) {
-    var h = B.hero, st = stats();
+    var h = B.hero, st = stats(), g0 = gen, broke = false;
     if (B.phase !== 'fight' || h.dead) return;
     var total = Math.max(1, Math.min(Math.round(final * (af.reflectPct || 0.04)), Math.round(st.hp * (af.reflectCap || 0.025))));
     var rest = total, absorbed = 0;
@@ -185,7 +186,7 @@
       absorbed = Math.min(h.shield, rest);
       h.shield -= absorbed; rest -= absorbed;
       if (h.shield <= 0) {
-        h.shield = 0; h.shieldT = 0;
+        h.shield = 0; h.shieldT = 0; broke = true;
         if (B.fx.length < 44) B.fx.push({ kind: 'shieldbreak', x: h.x, y: V.groundY - 34 * V.scale, t: 0, dur: 0.4, color: '#8fd3ff' });
       }
     }
@@ -197,7 +198,8 @@
       B.shake = Math.max(B.shake, 2);
     }
     GG.state.dirty = true;
-    if (h.hp <= 0) { h.hp = 0; heroDie(); }
+    if (h.hp <= 0) { h.hp = 0; heroDie(); return; }
+    if (broke && gen === g0 && B.phase === 'fight') shieldBreakBlast(); /* v2.1：守夜灯 */
   }
 
   /* v1.8 词缀·双生：原 BOSS 标记死亡（不发奖励、kills+1 封顶），原地生成 2 只 35% 生命小 BOSS */
@@ -405,7 +407,7 @@
 
   function hurtHero(atk, enemy) {
     if (B.phase !== 'fight') return;
-    var st = stats(), h = B.hero, sv = save(), bf = liveBuff();
+    var st = stats(), h = B.hero, sv = save(), bf = liveBuff(), g0 = gen, broke = false;
     var dmg = Math.max(1, (atk - st.def * 0.6 + rand(-1, 1)) * st.dmgTaken);
     if (bf && bf.dmgTaken) dmg *= (1 + bf.dmgTaken); /* 增益里的减伤为负数 */
     dmg = Math.round(dmg);
@@ -414,7 +416,7 @@
       absorbed = Math.min(h.shield, dmg);
       h.shield -= absorbed; dmg -= absorbed;
       if (h.shield <= 0) {
-        h.shield = 0; h.shieldT = 0;
+        h.shield = 0; h.shieldT = 0; broke = true;
         if (B.fx.length < 44) B.fx.push({ kind: 'shieldbreak', x: h.x, y: V.groundY - 34 * V.scale, t: 0, dur: 0.4, color: '#8fd3ff' });
       }
     }
@@ -439,6 +441,7 @@
       damageEnemy(enemy, enemy.baseAtk * st.thorns, false, 'thorns');
       puff(enemy.x, enemyCenterY(enemy), '#ffe08a', 4);
     }
+    if (broke && gen === g0 && B.phase === 'fight') shieldBreakBlast(); /* v2.1：守夜灯 */
   }
 
   function heroDie() {
@@ -459,6 +462,23 @@
     if (B.heroDeaths >= 2) {
       B.heroDeaths = 0;
       if (GG.UI && GG.UI.showToast) GG.UI.showToast('战力不足？点灯换装备，或强化现有装备', 2300);
+    }
+  }
+
+  /* v2.1 遗物·守夜灯：护盾被击破时对全体存活敌人造成 最大生命 × shieldBreakPct 的伤害（不回充、不触发荆棘甲） */
+  function shieldBreakBlast() {
+    var st = stats(), pct = st.shieldBreakPct || 0;
+    if (!(pct > 0) || B.phase !== 'fight') return;
+    var g0 = gen, dmg = Math.max(1, Math.round(st.hp * pct));
+    addNum(B.hero.x, V.groundY - 92 * V.scale, '守夜灯爆裂！', '#8fd3ff', 13, false);
+    var al = aliveList();
+    for (var i = 0; i < al.length; i++) {
+      var e = al[i];
+      if (e.dead) continue;
+      damageEnemy(e, dmg, false, 'relic');
+      if (gen !== g0) return;
+      if (B.phase !== 'fight') return;
+      if (B.fx.length < 44) B.fx.push({ kind: 'burst', x: e.x, y: enemyCenterY(e), t: 0, dur: 0.36, color: '#8fd3ff' });
     }
   }
 
@@ -518,8 +538,9 @@
       if (e.dead) continue;
       var crit = Math.random() < critChance;
       var mult = sk.mult || 0;
-      if (sk.execute && e.hp / e.maxHp < sk.execute) { mult *= 1.4; executed = true; }
-      var dmg = atkNow * mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : 1);
+      var exeTh = (sk.execute || 0) + (st.executeAdd || 0); /* v2.1：终焉印记 +10% 斩杀阈值 */
+      if (sk.execute && e.hp / e.maxHp < exeTh) { mult *= 1.4; executed = true; }
+      var dmg = atkNow * mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : (st.normalDmgMul || 1));
       total += damageEnemy(e, dmg, crit, 'skill');
       if (gen !== g0) return false; /* 本击结束试炼：交还主线，不再执行后续结算 */
       if (B.phase !== 'fight') return true; /* 英雄被反伤击杀：不再吸血/套盾/加增益 */
@@ -596,12 +617,13 @@
     if (B.fx.length < 34) B.fx.push({ kind: 'level', x: h.x, y: V.groundY - 42 * V.scale, t: 0, dur: 0.55, color: '#ffcf5a' });
     addNum(h.x, V.groundY - 104 * V.scale, '灯焰爆发！', '#ffcf5a', 14, false);
     var total = 0, i;
+    var burstMul = D.BURST.mult + (st.burstMultAdd || 0); /* v2.1：余烬之心 / 灯焰精通 */
     burstGuard = true;
     for (i = 0; i < targets.length; i++) {
       var e = targets[i];
       if (e.dead) continue;
       var crit = Math.random() < critChance;
-      var dmg = atkNow * D.BURST.mult * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : 1);
+      var dmg = atkNow * burstMul * st.skillDmg * rand(0.95, 1.08) * (crit ? st.critMult : 1) * (e.isBoss ? st.bossDmg : (st.normalDmgMul || 1));
       total += damageEnemy(e, dmg, crit, 'burst');
       if (gen !== g0) { burstGuard = false; return true; } /* 本击结束试炼：不重置主线技能冷却/不回血 */
       if (B.phase !== 'fight') { burstGuard = false; return true; } /* 被反伤击杀：停止后续爆发结算 */
@@ -626,7 +648,7 @@
     var st = stats(), h = B.hero, bf = liveBuff();
     var crit = Math.random() < Math.min(0.95, st.crit + (bf && bf.crit ? bf.crit : 0));
     var atkNow = st.atk * (1 + (bf ? bf.atk : 0));
-    var dmg = atkNow * (0.92 + Math.random() * 0.16) * (crit ? st.critMult : 1) * (target.isBoss ? st.bossDmg : 1);
+    var dmg = atkNow * (0.92 + Math.random() * 0.16) * (crit ? st.critMult : 1) * (target.isBoss ? st.bossDmg : (st.normalDmgMul || 1));
     B.shots.push({ x: h.x + 24 * V.scale, y: V.groundY - 34 * V.scale, target: target, speed: 470 * Math.max(0.9, V.scale), dmg: dmg, crit: crit });
   }
 
@@ -775,7 +797,7 @@
       be0.burn.t -= dt; be0.burn.tick -= dt;
       if (be0.burn.tick <= 0) {
         be0.burn.tick += 0.5;
-        damageEnemy(be0, st.atk * be0.burn.ratio * 0.5, false, 'burn');
+        damageEnemy(be0, st.atk * be0.burn.ratio * 0.5 * (st.burnMul || 1), false, 'burn');
         if (gen !== g0) return;
       }
       if (be0.burn && be0.burn.t <= 0) be0.burn = null;

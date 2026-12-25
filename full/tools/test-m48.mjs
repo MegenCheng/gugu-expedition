@@ -310,7 +310,7 @@ await loadSeed(seedExp);
 await calm();
 await click('#btnSettings'); await sleep(320);
 const setUi = await js(`(function(){ var v = document.getElementById('expArea').value; var note = (document.querySelector('.set-note') || {}).textContent || ''; var ph = document.getElementById('impArea').placeholder; return { code: v, prefix: v.slice(0, 6), len: v.length, note: note, ph: ph }; })()`);
-ok(setUi.prefix === 'GUGU7.' && setUi.len > 100 && setUi.note.indexOf('v2.0.0') >= 0, '设置页：导出 GUGU7. 账号存档码 + 版本 v2.0.0', { prefix: setUi.prefix, len: setUi.len, note: setUi.note });
+ok(setUi.prefix === 'GUGU7.' && setUi.len > 100 && setUi.note.indexOf('v2.1.0') >= 0, '设置页：导出 GUGU7. 账号存档码 + 版本 v2.1.0', { prefix: setUi.prefix, len: setUi.len, note: setUi.note });
 ok(setUi.ph.indexOf('GUGU7.') >= 0 && setUi.ph.indexOf('GUGU6.') >= 0 && setUi.ph.indexOf('GUGU2.') >= 0, '导入提示：GUGU7 整号 + 兼容旧码 GUGU2–6', setUi.ph);
 await shot('m48-04-settings.png');
 const code7 = setUi.code;
