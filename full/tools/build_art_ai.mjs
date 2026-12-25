@@ -1,5 +1,5 @@
-/* v1.9 AI 美术构建（主体 56 张 + P3 图标/UI/品牌 96 张）：art_gen/processed|p3/raw → assets/art/**（同名同 key）
- * 用法：node tools/build_art_ai.mjs [--only bg|boss|hero|avatar|enemy|pet|equip|skill|rune|ui|brand]
+/* v1.9 AI 美术构建（主体 56 + P3 图标/UI/品牌 96 + P4 VFX 12 = 164 张）：art_gen/processed|p3/raw → assets/art/**（同名同 key）
+ * 用法：node tools/build_art_ai.mjs [--only bg|boss|hero|avatar|enemy|pet|equip|skill|rune|ui|brand|fx]
  * 依赖：tools/.tooling/node_modules/sharp（构建期）；源图在 art_gen/（本地产物，不入库）
  * 说明：只替换 56 张主体资产；其余 121 张（技能/符文/装备图标、品质框/空槽、导航/横幅/面板、VFX、品牌）仍为原创矢量，由 build_art.mjs 生成。
  */
@@ -240,6 +240,57 @@ if (want('brand')) {
     const file = path.join(OUT, 'brand/logo.webp');
     await sharp(logo).webp({ quality: 92, alphaQuality: 100, smartSubsample: true, effort: 5 }).toFile(file);
     note('brand/logo.webp', fs.statSync(file).size);
+  }
+}
+
+/* ================= v1.9.2 P4：VFX 12 组帧条 =================
+   原始图 art_gen/p4/raw/fx_<k>.png（ImageGen 21:9，黑底白/暖象牙发光、单行 n 等分帧）；
+   按 n 等分列取中央正方形 → 去底噪 14 + 边缘 3px 清零 + 外圈 6% 羽化 → 黑底亮度转 alpha（保留白/象牙发光色）→
+   缩到帧尺寸 S → 拼回 S×n 宽横条（与现版同键同尺寸，Art.fxDraw 直接可用）。 */
+const P4_FX = [
+  { key: 'hit', n: 6, S: 192 }, { key: 'crit', n: 8, S: 224 }, { key: 'spin', n: 8, S: 224 }, { key: 'ring', n: 8, S: 256 },
+  { key: 'beam', n: 6, S: 256 }, { key: 'meteor', n: 10, S: 288 }, { key: 'rain', n: 8, S: 192 }, { key: 'burst', n: 8, S: 224 },
+  { key: 'shield', n: 10, S: 256 }, { key: 'shieldbreak', n: 8, S: 192 }, { key: 'burn', n: 4, S: 128 }, { key: 'level', n: 10, S: 256 },
+];
+if (want('fx')) {
+  for (const fx of P4_FX) {
+    const rawPath = path.join(GEN, 'p4/raw', 'fx_' + fx.key + '.png');
+    if (!fs.existsSync(rawPath)) throw new Error('missing p4 raw: fx_' + fx.key);
+    const meta = await sharp(rawPath).metadata();
+    const CH = meta.height, side = Math.min(Math.floor(meta.width / fx.n), CH);
+    const cy = Math.round(CH / 2), PED = 14, SEAM = 3, EW = Math.max(4, Math.round(side * 0.06));
+    const frames = [];
+    for (let i = 0; i < fx.n; i++) {
+      const cx = Math.round((i + 0.5) * (meta.width / fx.n));
+      const left = Math.max(0, Math.min(meta.width - side, Math.round(cx - side / 2)));
+      const top = Math.max(0, Math.min(meta.height - side, Math.round(cy - side / 2)));
+      const { data } = await sharp(rawPath).extract({ left, top, width: side, height: side }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const rgba = Buffer.alloc(side * side * 4);
+      for (let p = 0; p < side * side; p++) {
+        const px = p % side, py = (p - px) / side;
+        const r = data[p * 3], g = data[p * 3 + 1], b = data[p * 3 + 2];
+        const mx = Math.max(r, g, b) - PED;
+        const edge = Math.min(px, side - 1 - px, py, side - 1 - py);
+        if (mx > 0 && edge >= SEAM) {
+          let a = Math.min(255, Math.round(Math.pow(mx / (255 - PED), 0.92) * 255 * 1.05));
+          if (edge < EW) { const q = (edge - SEAM) / Math.max(1, EW - SEAM); a = Math.round(a * q * q * (3 - 2 * q)); }
+          /* 归一化分母与预览版一致（去底噪后的 mx），保证成品与预览观感一致 */
+          rgba[p * 4] = Math.min(255, Math.round(r / mx * 255));
+          rgba[p * 4 + 1] = Math.min(255, Math.round(g / mx * 255));
+          rgba[p * 4 + 2] = Math.min(255, Math.round(b / mx * 255));
+          rgba[p * 4 + 3] = a;
+        }
+      }
+      frames.push(await sharp(rgba, { raw: { width: side, height: side, channels: 4 } }).resize(fx.S, fx.S, { fit: 'fill', kernel: 'lanczos3' }).png().toBuffer());
+    }
+    const strip = await sharp({ create: { width: fx.S * fx.n, height: fx.S, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite(frames.map((buf, i) => ({ input: buf, left: i * fx.S, top: 0 })))
+      .webp({ quality: 84, alphaQuality: 100, smartSubsample: true, effort: 5 }).toBuffer();
+    /* 直接落盘已编码的 WebP（勿再经 sharp 二次转码，避免二次有损） */
+    const fxFile = path.join(OUT, 'fx', 'fx_' + fx.key + '.webp');
+    fs.mkdirSync(path.dirname(fxFile), { recursive: true });
+    fs.writeFileSync(fxFile, strip);
+    note('fx/fx_' + fx.key + '.webp', strip.length);
   }
 }
 

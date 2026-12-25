@@ -1540,7 +1540,7 @@
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
       '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.9.1 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v1.9.2 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
       body.querySelector('#expArea').value = L.encodeSave(S.save);

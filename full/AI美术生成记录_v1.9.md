@@ -112,3 +112,48 @@ miner（金帽矿工菇+头灯+镐）、sprite（浅青风云灵+风旋+透明�
 - 真机复验 v1.9.1。
 - P3 图标（42 装备 + 30 技能 + 12 符文）、品质框/空槽、导航/横幅/面板/品牌、P4 VFX：本次未换，仍为原创矢量。P0 已试做 `skill_whirl`、`equip_t3_weapon` 两张图标样张（在 `art_gen/p0/raw`，未入库），如后续点头可继续。
 - 真机复验 v1.9.0 待做。
+
+---
+
+## 6. P4 VFX 12 组帧条（v1.9.2）
+
+用户看过候选预览后回「全部保留」；12 组全部由 AI 帧条替换，**未再手动重出**。
+
+**提示词骨架（每组一份，仅改帧数、效果名与阶段）**
+
+```
+VFX sprite sheet strip for a 2D mobile RPG: one single horizontal row of exactly N equal square
+frames side by side, evenly spaced, on a flat pure solid black background (#000000). Each frame
+shows the same <effect> at a later stage, centered in its cell, drawn ONLY in luminous pure white
+with pale warm-ivory highlights (bright glow fading smoothly into black), no colors, no lines or
+borders, no dividing grid.
+Sequence left to right: 1) ... N) ...
+Bold stylized game VFX, clean crisp shapes with soft glow, consistent size and center across frames.
+No text, no letters, no numbers, no watermark, no UI, no grid, no frame borders.
+```
+
+aspect_ratio=21:9 → 3104×1344；12 张 raw 合计约 25 MB（本地 `art_gen/p4/raw`，不入库）。
+
+| key | n / S | 逐帧阶段 | 候选/成品 |
+|---|---|---|---|
+| hit | 6 / 192 | 星点 → 月牙弧 → 宽弧带火花 → 尾段变细 → 碎星 | 23 KB（原 5） |
+| crit | 8 / 224 | 光点 → 8 芒星 → 冠环峰值 → 长射线 → 碎星 | 106 KB（原 28） |
+| spin | 8 / 224 | 三弧旋涡由小到大旋转消散 | 98 KB（原 22） |
+| ring | 8 / 256 | 小环 → 扩环带星点 → 碎环 | 119 KB（原 41） |
+| beam | 6 / 256 | 左端亮球 → 半程射束 → 满宽白芯 → 变细消散 | 42 KB（原 7） |
+| meteor | 10 / 288 | 5 帧斜落带尾 → 撞击闪 → 星爆扩环 → 余烬 | 162 KB（原 26） |
+| rain | 8 / 192 | 多道斜落光箭 → 落点星闪 → 稀疏消散 | 39 KB（原 8） |
+| burst | 8 / 224 | 紧凑闪 → 8 芒爆发 → 星爆带环 → 火星 | 81 KB（原 25） |
+| shield | 10 / 256 | 环成形 → 球体+符纹微光 → 脉动 → 淡环碎点 | 208 KB（原 56） |
+| shieldbreak | 8 / 192 | 环裂 → 晶片外飞 → 散落 → 余辉 | 83 KB（原 12） |
+| burn | 4 / 128 | 单朵火焰四段摇曳（象牙内芯、余烬上浮） | 15 KB（原 3） |
+| level | 10 / 256 | 星点 → 星+环 → 射线+上升星屑 → 淡环 | 131 KB（原 69） |
+
+**matte 参数（预览与构建一致，小瑕疵都已处理）**
+- 原图黑底存在 4–8 级底噪 + 约 30 级单元格缝线（会在 additive 叠加下显出淡矩形框）：`PED=14` 扣底噪、边缘 `SEAM=3px` 清零、外圈 `EW=max(4, side*6%)` smoothstep 羽化（同时柔化贴边大发光 `shield/shieldbreak/level/meteor` 的硬切）。
+- alpha = `pow((max(r,g,b)-PED)/(255-PED), 0.92)*255*1.05`；RGB 归一化按去底噪后的 mx（与预览候选字节一致；Blender 端直接落盘 WebP q84，避免 sharp 二次有损转码）。
+- 帧分割：按 n 等分列取每列中央正方形（边=列宽）——原始列中心与等分槽位偏差 ≤ 2% 帧宽，无需逐帧检测。
+
+**结果**：成品 12 组 1,106 KB（与预览候选 md5 完全一致）；`assets/art` 2,718 → **3,523 KB**（177 文件）；APK **3,925,055 字节（约 3.74 MB）**，v1.9.2 / versionCode 15；`test-art` 78/0；logic 491、m46 101、m45 58、m3 35、m4 50、m42 43、inherit 9、audit、playtest 108s 全过。
+**剩余**：品质框 6 / 空槽剪影 6 保留矢量；真机复验 v1.9.2。
+

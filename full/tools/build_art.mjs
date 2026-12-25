@@ -19,8 +19,8 @@ const req = createRequire(path.join(__dirname, '.tooling/package.json'));
 const sharp = req('sharp');
 
 function ensure(dir) { fs.mkdirSync(dir, { recursive: true }); }
-/* v1.9：152 张资产已由 AI 重绘（主体 56 + 图标/UI/品牌 96；art_gen → tools/build_art_ai.mjs 输出）；
-   重跑本旧矢量构建时不再覆盖这些文件（仅品质框 6 / 空槽剪影 6 / VFX 12 组帧条仍由本脚本生成）。 */
+/* v1.9：164 张资产已由 AI 重绘（主体 56 + 图标/UI/品牌 96 + VFX 12；art_gen → tools/build_art_ai.mjs 输出）；
+   重跑本旧矢量构建时不再覆盖这些文件（仅品质框 6 / 空槽剪影 6 仍由本脚本生成）。 */
 const AI_OUT = new Set([
   ...['ch1_meadow', 'ch2_forest', 'ch3_dunes', 'ch4_frost', 'ch5_citadel', 'tower_corridor'].map(k => 'bg/' + k + '.webp'),
   ...['slimeking', 'sporeshroom', 'scorpion', 'frostyeti', 'nightmushroom', 'towerguard'].map(k => 'boss/boss_' + k + '.webp'),
@@ -35,6 +35,8 @@ const AI_OUT = new Set([
   ...['dungeon', 'mine', 'manor', 'ach', 'bag'].map(k => 'ui/nav_' + k + '.webp'),
   ...['dungeon', 'mine', 'manor'].map(k => 'ui/banner_' + k + '.webp'),
   'ui/panel.webp', 'brand/app_icon_512.png', 'brand/logo.webp', 'brand/splash.webp',
+  /* P4：VFX 12 组帧条 */
+  ...['hit', 'crit', 'spin', 'ring', 'beam', 'meteor', 'rain', 'burst', 'shield', 'shieldbreak', 'burn', 'level'].map(k => 'fx/fx_' + k + '.webp'),
 ]);
 async function toWebp(svgStr, file, w, h, quality, fit) {
   ensure(path.dirname(file));

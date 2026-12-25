@@ -256,6 +256,40 @@ const manifest = JSON.parse(readFileSync(path.join(ART, 'manifest.json'), 'utf8'
   }
 }
 
+/* v1.9.2 P4：VFX 12 组 AI 帧条规格（宽=S×n、高=S、透明底、四角透明、整条与每帧内容非空） */
+{
+  const { createRequire } = await import('node:module');
+  const sharp = createRequire(import.meta.url)(path.join(DIR, 'tools/.tooling/node_modules/sharp'));
+  const FXS = [['hit', 6, 192], ['crit', 8, 224], ['spin', 8, 224], ['ring', 8, 256], ['beam', 6, 256], ['meteor', 10, 288], ['rain', 8, 192], ['burst', 8, 224], ['shield', 10, 256], ['shieldbreak', 8, 192], ['burn', 4, 128], ['level', 10, 256]];
+  const bad = [];
+  /* 防止与 manifest.fx 定义漂移 */
+  for (const [k, n, S] of FXS) {
+    const mf = (manifest.fx || []).find(f => f.key === k);
+    if (!mf || mf.n !== n || mf.w !== S) bad.push(k + ' manifest mismatch');
+    const p = path.join(ART, 'fx', 'fx_' + k + '.webp');
+    if (!existsSync(p)) { bad.push(k + ' missing'); continue; }
+    const m = await sharp(p).metadata();
+    if (m.width !== S * n || m.height !== S || !m.hasAlpha) { bad.push(k + ' ' + m.width + 'x' + m.height + ' a=' + m.hasAlpha); continue; }
+    const b = await sharp(p).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const d = b.data, w = b.info.width, h = b.info.height;
+    const cs = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => d[(y * w + x) * 4 + 3]);
+    if (cs.some(a => a > 8)) { bad.push(k + ' corner ' + cs.join(',')); continue; }
+    let avg = 0;
+    for (let f = 0; f < n; f++) {
+      let c = 0;
+      for (let y = 0; y < h; y++) for (let x = f * S; x < f * S + S; x++) if (d[(y * w + x) * 4 + 3] > 16) c++;
+      const r = c / (S * S);
+      avg += r / n;
+      if (r < 0.003) bad.push(k + '#' + (f + 1) + ' empty ' + r.toFixed(4));
+    }
+    if (avg < 0.05) bad.push(k + ' sparse ' + avg.toFixed(3));
+    /* 发光色应保持白/暖象牙（近中性偏暖），不应出现高饱和彩色（染色由运行时 source-in 负责） */
+    const i0 = ((h >> 1) * w + (S >> 1)) * 4;
+    if (d[i0 + 2] > d[i0] + 20) bad.push(k + ' bluish core');
+  }
+  ok(bad.length === 0, 'AI VFX 12 组帧条规格（S×n 宽 / 透明底四角 / 每帧非空 / 白或暖象牙）', bad);
+}
+
 ok(manifest.heroes.length === 10, '10 个英雄资产');
 ok(manifest.avatars.length === 10, '10 个头像资产');
 ok(manifest.enemies.length === 6, '6 个小怪资产');

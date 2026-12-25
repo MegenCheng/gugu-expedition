@@ -338,7 +338,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, devi
 /* 设置页版本 / 导出码 / 导入提示 */
 await click('#btnSettings'); await sleep(300);
 const setUi = await js(`(function(){ var a = document.getElementById('expArea'); var imp = document.getElementById('impArea'); var note = document.querySelector('.set-note'); return { exp: a.value.slice(0, 6), imp: imp.placeholder, note: note ? note.textContent : '' }; })()`);
-ok(setUi.exp === 'GUGU6.' && setUi.imp.indexOf('GUGU6.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v1.9.1') >= 0, '设置页：GUGU6 导出码 / 导入提示 / v1.9.1 文案', setUi);
+ok(setUi.exp === 'GUGU6.' && setUi.imp.indexOf('GUGU6.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v1.9.2') >= 0, '设置页：GUGU6 导出码 / 导入提示 / v1.9.2 文案', setUi);
 await click('#mOk'); await sleep(220);
 
 /* 刷新后预设与存档字段保留 */
