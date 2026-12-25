@@ -179,7 +179,7 @@ const v1 = JSON.stringify({ v: 1, stage: 7, kills: 2, gold: 321, lampLv: 4, sele
 const inject2 = await send('Page.addScriptToEvaluateOnNewDocument', { source: `try{localStorage.setItem('${KEY}', ${JSON.stringify(v1)})}catch(e){}` });
 await load(1500);
 await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: inject2.identifier });
-console.log('[10] v1 存档迁移:', await ev(`JSON.stringify({save: (function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return {v: s.v, stage: s.stage, lampLv: s.lampLv, slots: Object.keys(s.equipped).length, level: s.level, cls: s.cls}; })(), hud: {stage: stageLabel.textContent, power: powerVal.textContent, lamp: lampLv.textContent, ticker: ticker.textContent}})`));
+console.log('[10] v1 存档迁移:', await ev(`JSON.stringify({save: (function(){ var p = JSON.parse(localStorage.getItem('${KEY}')); var s = p.slots[p.active]; return {v: p.v, active: p.active, chars: p.slots.filter(Boolean).length, stage: s.stage, lampLv: s.lampLv, slots: Object.keys(s.equipped).length, level: s.level, cls: s.cls}; })(), hud: {stage: stageLabel.textContent, power: powerVal.textContent, lamp: lampLv.textContent, ticker: ticker.textContent}})`));
 
 console.log('ERRORS:', errors.length ? errors.slice(0, 8) : 'none');
 ws.close(); chrome.kill(); process.exit(0);

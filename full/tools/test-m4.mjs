@@ -239,7 +239,7 @@ ok(st.enh === 7, '分解/换装不影响部位强化');
 
 // 自动分解线切换（2 = 稀有及以下；再切回 1）
 await click('[data-autosv="2"]'); await sleep(320);
-st = await js(`(function(){ var s = GG.state.save; return { auto: s.bag.autoSalvage, banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, persisted: JSON.parse(localStorage.getItem('${KEY}')).bag.autoSalvage }; })()`);
+st = await js(`(function(){ var s = GG.state.save; return { auto: s.bag.autoSalvage, banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, persisted: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().bag.autoSalvage }; })()`);
 ok(st.auto === 2 && st.banner.indexOf('稀有及以下') >= 0 && st.persisted === 2, '自动分解线切到「稀有及以下」并落盘', st);
 await click('[data-autosv="1"]'); await sleep(300);
 ok((await ev(`GG.state.save.bag.autoSalvage`)) === 1, '自动分解线切回默认「普通+精良」');
@@ -248,10 +248,13 @@ ok((await ev(`GG.state.save.bag.autoSalvage`)) === 1, '自动分解线切回默�
 await click('#modalBody #mOk'); await sleep(220);
 await click('#btnSettings'); await sleep(320);
 const code = await ev(`document.getElementById('expArea').value`);
-ok(code.indexOf('GUGU6.') === 0, '导出码前缀为 GUGU6.', code.slice(0, 8));
+ok(code.indexOf('GUGU7.') === 0, '导出码前缀为 GUGU7.', code.slice(0, 8));
 await ev(`(function(){ var s = GG.state.save; s.bag.items = []; s.skills = ['smash','','']; s.slotEnh.weapon = 1; GG.UI.renderAll(); })()`);
 await ev(`(function(){ document.getElementById('impArea').value = ${JSON.stringify(code)}; })()`);
-await click('#btnImport'); await sleep(500);
+await click('#btnImport'); await sleep(320);
+const m4imp = await js(`(function(){ return { title: document.getElementById('modalTitle').textContent, ok: !!document.querySelector('#imOk') }; })()`);
+ok(m4imp.title === '导入账号存档' && m4imp.ok, 'GUGU7 导入弹出确认提示', m4imp);
+await click('#imOk'); await sleep(500);
 st = await js(`(function(){ var s = GG.state.save; return { n: s.bag.items.length, skills: s.skills, enh: s.slotEnh.weapon, helRar: s.equipped.helmet.rar, auto: s.bag.autoSalvage, toast: document.getElementById('toast').textContent }; })()`);
 ok(st.n === 3 && st.skills.join('|') === 'whirl|warcry|' && st.enh === 7 && st.helRar === 5 && st.auto === 1, '导入存档码恢复背包/技能/部位强化/头盔', st);
 

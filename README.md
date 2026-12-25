@@ -1,8 +1,8 @@
 # 菇菇远征（Gugu Expedition）
 
-离线单机放置 RPG（原创同玩法作品），竖版自动战斗 + 点灯开装备 + 多技能构筑 + 背包与强化 + 关卡词缀 / 副本试炼 / 矿山 / 庄园 / 成就，Android 端用 WebView 壳打包，纯静态无依赖、断网可玩。
+离线单机放置 RPG（原创同玩法作品），竖版自动战斗 + 点灯开装备 + 多技能构筑 + 背包与强化 + 关卡词缀 / 副本试炼 / 多角色（3 角色槽 · 各自独立进度）+ 矿山 / 庄园 / 成就，Android 端用 WebView 壳打包，纯静态无依赖、断网可玩。
 
-> 当前版本：**v1.9.2**（versionCode 15，Android 7.0+，APK 约 3.74 MB；场景/BOSS/英雄/图标/UI/品牌/VFX 等 164 张美术为 AI 同风格重绘）。v1.2.0、v1.6.0 已通过真机验证，v1.7.0–v1.9.2 待真机复验。
+> 当前版本：**v2.0.0**（versionCode 16，Android 7.0+，APK 约 3.75 MB；多角色：3 角色槽 / 各自独立进度 / Lv.10 快速起步；存档 v7 / `GUGU7.` 整号导出；164 张美术为 AI 同风格重绘）。v1.2.0、v1.6.0、v1.9.2 已通过真机验证，v1.7.0–v2.0.0 待真机复验。
 
 ## 目录结构
 
@@ -10,19 +10,19 @@
 .
 ├── 完整单机版开发计划.md        # 完整版的系统设计、数值、里程碑
 ├── mvp/                          # 最早的可玩原型（4 部位装备 + 点灯，已归档）
-└── full/                         # 当前主线工程（v1.9.2）
+└── full/                         # 当前主线工程（v2.0.0）
     ├── index.html                # 页面骨架
     ├── style.css                 # 界面样式
     ├── js/
     │   ├── data.js               # 数值表：品质/部位/词条/套装/技能/符文/同伴/词缀/试炼/矿山/庄园/成就
-    │   ├── logic.js              # 纯逻辑层（可 Node 直接单测）：掉落、属性、存档、词缀、试炼等
+    │   ├── logic.js              # 纯逻辑层（可 Node 直接单测）：掉落、属性、存档（档案 v7/角色槽）、词缀、试炼等
     │   ├── game.js               # 战斗层 Canvas：渲染、敌人、技能、特效、护盾、灼烧、词缀与试炼运行时
-    │   ├── ui.js                 # 界面与交互：弹窗、背包、人物面板、存档、离线收益
+    │   ├── ui.js                 # 界面与交互：弹窗、背包、人物面板、多角色（角色弹窗/切换/创建/删除）、存档、离线收益
     │   ├── audio.js              # 程序化 WebAudio：5 首 BGM + 25+ 音效
     │   └── art.js                # 美术资源清单/预加载/映射（加载失败或 ?art=0 回退矢量）
-    ├── assets/art/               # 正式美术资产（WebP）：英雄/头像/小怪/BOSS/同伴/装备/技能/符文/场景/品质框/空槽/导航/横幅/VFX/启动页/Logo（约 1.48 MB）
+    ├── assets/art/               # 美术资产（WebP，约 3.44 MB）：164 张 AI 同风格重绘（主体/图标/导航/横幅/面板/VFX/品牌）+ 12 张原创矢量（品质框/空槽）
     ├── tests/
-    │   ├── logic.test.mjs        # 491 条逻辑单测（node 直接跑）
+    │   ├── logic.test.mjs        # 542 条逻辑单测（node 直接跑；含角色档案 51 条）
     │   ├── sim.mjs               # 18 小时数值模拟器（多技能/符文/套装/同伴/灯焰爆发/关卡词缀）
     │   └── sim-report.txt        # 定稿参数下的模拟报告
     ├── tools/
@@ -31,6 +31,7 @@
     │   ├── test-m42.mjs          # M4.2 符文/套装/同伴/扩容/BGM 端到端测试
     │   ├── test-m45.mjs          # v1.7 灯焰爆发/2 倍速/套装保护/构筑预设端到端测试
     │   ├── test-m46.mjs          # v1.8 词缀/首领机制/试炼端到端测试
+    │   ├── test-m48.mjs          # v2.0 多角色端到端测试（角色槽/切换/创建删除/GUGU7）
     │   ├── build_art_ai.mjs      # v1.9 AI 美术构建（art_gen 原图 → assets/art 164 张：主体 56 + 图标/UI/品牌 96 + VFX 12）
     │   ├── test-m3.mjs           # M3 试炼/矿山/庄园/成就端到端测试
     │   ├── test-inherit.mjs      # 强化归部位专项测试
@@ -58,13 +59,14 @@ python -m http.server 8000 -d full
 
 ```bash
 cd full
-node tests/logic.test.mjs        # 491 条逻辑单测
+node tests/logic.test.mjs        # 542 条逻辑单测
 node tests/sim.mjs                # 18h 数值模拟（HOURS=18 node tests/sim.mjs；BURST=0 关闭爆发；AFFIX=0 关闭词缀）
 node tools/audit.mjs              # 无头全流程回归（需本机 Chrome）
-node tools/test-m4.mjs            # M4 端到端
+node tools/test-m4.mjs            # M4 端到端（51 项）
 node tools/test-m42.mjs           # M4.2 端到端
 node tools/test-m45.mjs           # v1.7 端到端（58 项）
-node tools/test-m46.mjs           # v1.8 端到端（101 项）
+node tools/test-m46.mjs           # v1.8 端到端（102 项）
+node tools/test-m48.mjs           # v2.0 多角色端到端（71 项）
 node tools/build_art_ai.mjs       # 从本地 art_gen/ 重新导出 164 张 AI 美术（源图不入库；--only equip|skill|rune|ui|brand|fx）
 node tools/test-m3.mjs            # M3 端到端（35 项）
 node tools/test-inherit.mjs       # 强化归部位
@@ -113,11 +115,12 @@ bash android/build_apk.sh
 - `full/M4.5_v1.7_战斗操作与构筑预设方案.md`：v1.7 方案与实施结果（灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设 / 存档 v5）
 - `full/M4.6_v1.8_关卡词缀与副本试炼方案.md`：v1.8 方案与 §15 实施结果（词缀 / 首领机制 / 4 类试炼 / 存档 v6）
 - `full/M4.7_AI美术全量重绘方案.md`：v1.9 方案与实施结果（B 主体 56 + P3 图标/UI/品牌 96 + P4 VFX 12 张已落地）
-- `full/M4.8_v2.0_多角色玩法方案.md`：v2.0 方案（未实施）—— 多角色槽 / 独立进度 / 存档 v7 / 整号导出 / 切换流程 / 测试计划
+- `full/M4.8_v2.0_多角色玩法方案.md`：v2.0 方案与 §10 实施结果 —— 3 角色槽 / 独立进度 / 存档 v7 / `GUGU7.` 整号导出 / 快速起步 / 切换流程 / 测试计划
 - `full/AI美术生成记录_v1.9.md`：164 张 AI 美术的提示词、设定要点、后处理与体积记录
 
 ## 版本
 
+- v2.0.0：多角色玩法（3 角色槽、各自独立进度/装备/金币/矿山/庄园/试炼/成就；创建可选 Lv.1 见习或 Lv.10 快速起步自选基础职业 + 补给；顶栏头像入口 + 角色弹窗 + 人物面板切换；试炼中不可切换；删除/整号重置）；存档 v7 / `GUGU7.` 整号导出（旧码 `GUGU2–6` 只覆盖当前角色）；APK 约 3.75 MB（versionCode 16）
 - v1.9.1：P3 补齐 AI 同风格图标/UI/品牌 96 张（装备 42 / 技能 30 / 符文 12 / 导航 5 / 横幅 3 / 纸纹面板 / 应用图标 / Logo / 启动页）；AI 美术共 152 张，assets/art 2.65 MB，APK 约 2.96 MB（versionCode 14）
 - v1.9.2：P4 VFX 12 组 AI 帧条（hit 6 / crit 8 / spin 8 / ring 8 / beam 6 / meteor 10 / rain 8 / burst 8 / shield 10 / shieldbreak 8 / burn 4 / level 10 帧；黑底单行帧条 → 去底噪/羽化/亮度 matte → S×n 横条）；AI 美术共 164 张，assets/art 3.44 MB，APK 约 3.74 MB（versionCode 15）
 - v1.9.0：AI 同风格重绘主体 56 张（场景 6 / BOSS 6 / 英雄 10 立绘+挥击+头像 / 小怪 6 / 同伴 8；只改美术，存档仍 v6）；assets/art 2.29 MB；APK 约 2.49 MB（versionCode 13）

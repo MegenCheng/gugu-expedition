@@ -1283,5 +1283,128 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) <= eps; }
   ok(L.achStatus(sa, g) === 'claim' && L.achStatus(sa, g2) === 'claim', 'chAllS claim on all S');
 }
 
+// 45) v2.0 多角色档案（profile v7 / GUGU7.）
+{
+  const now = 5000;
+  ok(D.ROSTER_MAX === 3 && D.ROSTER_NAME_MAX === 8 && D.GUIDE_STEPS === 4, 'roster constants');
+  const p = L.newProfile(now);
+  ok(p.v === 7 && p.active === 0 && p.slots.length === 3 && p.slots[0] && p.slots[0].name === '冒险者1' && p.slots[1] === null && p.slots[2] === null, 'newProfile: slot0 冒险者1, 其余空');
+  ok(p.slots[0].v === 6 && p.slots[0].createdAt === now && p.settings.sound === true && p.settings.music === true && p.guideDone === false, 'newProfile 默认设置/引导');
+  ok(L.sanitizeProfile(null) .v === 7 && L.sanitizeProfile('x').slots[0].name === '冒险者1', 'sanitizeProfile 无效输入回默认');
+
+  /* 名字清洗 */
+  ok(L.cleanName('  菇菇  ', 'x') === '菇菇', 'cleanName 去首尾空白');
+  ok(L.cleanName('', '冒险者2') === '冒险者2' && L.cleanName(null, '冒险者3') === '冒险者3' && L.cleanName(123, 'fb') === 'fb', 'cleanName 空/非字符串回退');
+  ok(L.cleanName('a\u0000\t\u007fb c', 'x') === 'ab c', 'cleanName 去控制字符');
+  ok(L.cleanName('一二三四五六七八九十', 'x') === '一二三四五六七八', 'cleanName 截 8 字');
+  ok(L.cleanName('😀😀😀😀😀😀😀😀😀', 'x').length > 8, 'cleanName 按码点截断（不切坏 emoji）');
+
+  /* v6 单档迁移 */
+  const v6 = L.newSave(1000); v6.name = '主号'; v6.stage = 57; v6.cleared = 56; v6.level = 32; v6.cls = 'paladin';
+  v6.gold = 4321; v6.guideStep = 4; v6.sound = false; v6.music = false; v6.lampLv = 8;
+  v6.equipped.weapon = { uid: 5, slot: 'weapon', rar: 3, ilvl: 40, set: 2, affixes: [{ k: 'atk', v: 9 }], lock: 1 };
+  v6.bag.items.push({ uid: 6, slot: 'ring', rar: 2, ilvl: 30, set: 1, affixes: [], lock: 0 }); v6.nextUid = 7;
+  v6.mine.ore = 88; v6.mine.depth = 12; v6.mine.tech.atk = 3;
+  v6.manor.plots[0] = { crop: 'gold', at: 900 }; v6.chBest.dps = 'S'; v6.chSlot = 'ring';
+  v6.companions.unlocked = ['miner', 'sprite']; v6.companions.team = ['miner'];
+  const pm = L.sanitizeProfile(v6, 2000);
+  ok(pm.v === 7 && pm.active === 0 && pm.slots[0].name === '主号' && pm.slots[0].v === 6 && pm.slots[1] === null, 'v6→v7：迁移为 slot0，其余空');
+  ok(pm.slots[0].stage === 57 && pm.slots[0].level === 32 && pm.slots[0].cls === 'paladin' && pm.slots[0].gold === 4321 && pm.slots[0].lampLv === 8, 'v6→v7：主体进度完整');
+  ok(pm.slots[0].equipped.weapon && pm.slots[0].equipped.weapon.uid === 5 && pm.slots[0].bag.items.length === 1 && pm.slots[0].nextUid === 7, 'v6→v7：装备/背包/uid 完整');
+  ok(pm.slots[0].mine.ore === 88 && pm.slots[0].mine.depth === 12 && pm.slots[0].mine.tech.atk === 3 && pm.slots[0].manor.plots[0].crop === 'gold', 'v6→v7：矿山/庄园完整');
+  ok(pm.slots[0].chBest.dps === 'S' && pm.slots[0].chSlot === 'ring' && pm.slots[0].companions.unlocked.indexOf('miner') >= 0 && pm.slots[0].companions.team[0] === 'miner', 'v6→v7：试炼/同伴完整');
+  ok(pm.settings.sound === false && pm.settings.music === false && pm.guideDone === true, 'v6→v7：音效/音乐进 settings、引导完成');
+  ok(pm.slots[0].name === '主号' && v6.name === '主号', '迁移不改源对象');
+  const pOld = L.sanitizeProfile({ v: 1, stage: 7, kills: 2, gold: 321, lampLv: 4, bestStage: 8, totalLamps: 40, sound: true, equipped: { weapon: { slot: 'weapon', rar: 3, ilvl: 4, enh: 2 } } }, 1000);
+  ok(pOld.slots[0].stage === 7 && pOld.slots[0].name === '冒险者1' && pOld.settings.sound === true, 'v1 旧单档也迁移进 slot0');
+
+  /* v7 清洗 */
+  const raw7 = { v: 7, active: 9, guideDone: false, slots: [
+    null,
+    { v: 6, stage: 12, level: 8, cls: 'mage', name: '   ', guideStep: 4 },
+    { v: 6, stage: 3, level: 1, cls: 'bad-cls', name: '二号' },
+    { v: 6, stage: 99, gold: 999999 } /* 超过 ROSTER_MAX 的槽丢弃 */
+  ] };
+  const sp = L.sanitizeProfile(raw7, 1000);
+  ok(sp.slots.length === 3 && sp.slots[0] === null && sp.slots[1] && sp.slots[2] && sp.active === 1, 'v7 清洗：active 失效回退到首个有角色槽');
+  ok(sp.slots[1].name === '冒险者2' && sp.slots[1].guideStep === 4 && sp.guideDone === true, 'v7 清洗：缺名按槽位补 & guideDone 推导');
+  ok(sp.slots[2].cls === 'novice' && sp.slots[2].name === '二号', 'v7 清洗：非法职业回 novice、保留名字');
+  const spEmpty = L.sanitizeProfile({ v: 7, active: 2, slots: [null, null, null] }, 1000);
+  ok(spEmpty.slots[0] && spEmpty.slots[0].name === '冒险者1' && spEmpty.active === 0, 'v7 全空：自动补默认角色 slot0');
+
+  /* 创建 / 起点 / 槽位上限 */
+  const q = L.newProfile(3000); q.guideDone = false;
+  const r1 = L.rosterCreate(q, { slot: 1, name: '  法师小号  ', start: 'quick', cls: 'mage' }, 4000);
+  ok(r1.ok && r1.slot === 1 && r1.quick === true && q.slots[1].name === '法师小号', 'rosterCreate 快速起步（槽 1、名字清洗）');
+  ok(q.slots[1].level === 10 && q.slots[1].cls === 'mage' && q.slots[1].exp === 0 && q.slots[1].stage === 1 && q.slots[1].cleared === 0, '快速起步：Lv.10 mage 从第 1 关开始');
+  ok(q.slots[1].gold === D.ROSTER_QUICK.gold && q.slots[1].oil === D.ROSTER_QUICK.oil && q.slots[1].books === D.ROSTER_QUICK.books, '快速起步：金币/灯油/技能书');
+  ok(q.slots[1].equipped.weapon && q.slots[1].equipped.weapon.rar === 2 && q.slots[1].equipped.weapon.ilvl === 10 && q.slots[1].equipped.weapon.affixes.length === 1 && q.slots[1].nextUid === 2, '快速起步：1 件 t1 稀有武器（含词条+uid）');
+  ok(q.slots[1].skills.slice(0, 2).join('|') === 'smash|meteor' && q.slots[1].skills[2] === '', '快速起步：自动装 2 个技能（法师）');
+  ok(q.slots[1].guideStep === 0, '快速起步：未完成引导时仍走引导');
+  const r2 = L.rosterCreate(q, { slot: 2, name: '射手小号', start: 'quick', cls: 'archer' }, 4100);
+  ok(r2.ok && q.slots[2].cls === 'archer' && q.slots[2].skills.slice(0, 2).join('|') === 'smash|arrowrain', '快速起步：射手技能');
+  const r3 = L.rosterCreate(q, { start: 'quick', cls: 'paladin' }, 4200);
+  ok(!r3.ok && r3.reason === 'full', '槽位满时创建失败 full（非法职业也不能绕过）');
+  const q2 = L.newProfile(3000); q2.guideDone = true;
+  const r4 = L.rosterCreate(q2, { slot: 1, name: '', start: 'quick', cls: 'warrior' }, 4300);
+  ok(r4.ok && q2.slots[1].cls === 'warrior' && q2.slots[1].level === 10 && q2.slots[1].skills.slice(0, 2).join('|') === 'smash|whirl', '快速起步：战士技能');
+  ok(q2.slots[1].name === '冒险者2' && q2.slots[1].guideStep === 4, '缺名按槽位补；已读引导则新角色跳过引导');
+  const r5 = L.rosterCreate(q2, { slot: 2, start: 'quick', cls: 'paladin' }, 4400);
+  ok(r5.ok && r5.quick === false && q2.slots[2].level === 1 && q2.slots[2].cls === 'novice' && q2.slots[2].gold === 0, '快速起步非法职业 → 按标准 Lv.1 见习创建');
+
+  /* 切换 */
+  ok(L.rosterSwitch(q3(), 1).reason === 'empty', 'rosterSwitch 空槽失败');
+  function q3() { return L.newProfile(100); }
+  const p3 = L.newProfile(100); L.rosterCreate(p3, { slot: 1, name: 'B', start: 'quick', cls: 'mage' });
+  const sw = L.rosterSwitch(p3, 1);
+  ok(sw.ok && sw.from === 0 && p3.active === 1 && sw.save.name === 'B' && L.rosterSwitch(p3, 9).reason === 'empty' && L.rosterSwitch(p3, 0).ok, 'rosterSwitch 正常切换/越界失败');
+
+  /* 删除 */
+  const d1 = L.newProfile(100); L.rosterCreate(d1, { slot: 1, name: '高进', start: 'novice' }); d1.slots[1].stage = 90; d1.slots[1].level = 50;
+  L.rosterCreate(d1, { slot: 2, name: '低进', start: 'novice' });
+  const del1 = L.rosterDelete(d1, 2);
+  ok(del1.ok && d1.active === 0 && d1.slots[2] === null && del1.switched === false, '删除非当前角色：active 不变');
+  const del2 = L.rosterDelete(d1, 0);
+  ok(del2.ok && d1.active === 1 && del2.switched === true && del2.save.name === '高进' && d1.slots[0] === null, '删除当前角色：自动切到剩余进度最高者');
+  const del3 = L.rosterDelete(d1, 1);
+  ok(del3.ok && del3.created === true && d1.slots[1] && d1.slots[1].name === '冒险者2' && d1.slots[1].level === 1 && d1.active === 1, '删除最后一个角色：自动建 Lv.1 新手（原槽位）');
+  const delNone = L.rosterDelete(d1, 0);
+  ok(delNone.ok === false && delNone.reason === 'empty', '删除空槽失败');
+
+  /* 旧版单角色码导入：只覆盖当前槽 */
+  const p4 = L.newProfile(100); L.rosterCreate(p4, { slot: 1, name: '保留号', start: 'quick', cls: 'archer' }); L.rosterSwitch(p4, 1);
+  const legacy = L.newSave(200); legacy.stage = 45; legacy.level = 30; legacy.cls = 'paladin'; legacy.gold = 777; legacy.name = '旧主号'; legacy.sound = false; legacy.music = true; legacy.guideStep = 4;
+  const il = L.rosterImportLegacy(p4, legacy, 500);
+  ok(il.ok && il.slot === 1 && p4.active === 1 && p4.slots[1].stage === 45 && p4.slots[1].cls === 'paladin' && p4.slots[1].gold === 777, '旧码导入只覆盖当前槽位');
+  ok(p4.slots[0] && p4.slots[0].name === '冒险者1' && p4.settings.sound === false && p4.settings.music === true && p4.guideDone === true, '旧码导入：其它角色保留，沿用旧档音效设置与引导标记');
+  const legacyNoName = L.newSave(200); legacyNoName.stage = 9;
+  L.rosterImportLegacy(p4, legacyNoName, 500);
+  ok(p4.slots[1].name === '冒险者2' && p4.slots[1].stage === 9, '旧码无名字补 冒险者N');
+
+  /* 导出码 v7 / 兼容旧码 */
+  const p5 = L.newProfile(1000); p5.settings.sound = false; p5.guideDone = true;
+  L.rosterCreate(p5, { slot: 1, name: '副号', start: 'quick', cls: 'mage' }, 1000);
+  p5.slots[0].stage = 77; p5.slots[0].cls = 'warrior'; p5.slots[1].gold = 321;
+  const code7 = L.encodeProfile(p5);
+  ok(code7.indexOf('GUGU7.') === 0 && code7.length > 100, 'encodeProfile 前缀 GUGU7.');
+  const dec = L.decodeProfileCode(code7);
+  ok(dec && dec.kind === 'profile' && dec.profile.v === 7 && dec.profile.slots.length === 3, 'decodeProfileCode 还原 profile');
+  ok(dec.profile.slots[0].stage === 77 && dec.profile.slots[0].cls === 'warrior' && dec.profile.slots[1].name === '副号' && dec.profile.slots[1].cls === 'mage' && dec.profile.slots[1].gold === 321, 'GUGU7 往返：两角色进度/装备/金币独立保留');
+  ok(dec.profile.settings.sound === false && dec.profile.guideDone === true && dec.profile.active === 0, 'GUGU7 往返：设置/引导/active 保留');
+  const badCode = code7.slice(0, -2) + (code7.endsWith('ff') ? '00' : 'ff');
+  ok(L.decodeProfileCode(badCode) === null && L.decodeProfileCode('GUGU7.xxx.zz') === null && L.decodeProfileCode('hello') === null && L.decodeProfileCode('') === null, 'GUGU7 损坏/非码返回 null');
+  const leg = L.decodeProfileCode(L.encodeSave(legacy));
+  ok(leg && leg.kind === 'legacy' && leg.save.stage === 45 && leg.save.cls === 'paladin', 'GUGU6 码解析为 legacy 单角色');
+  ok(L.encodeSave(L.newSave(1000)).indexOf('GUGU6.') === 0, '单角色 encodeSave 仍为 GUGU6.');
+
+  /* 摘要（UI 卡片） */
+  const p6 = L.newProfile(1000); L.rosterCreate(p6, { slot: 2, name: '射手', start: 'quick', cls: 'archer' }, 1000); p6.slots[2].stage = 18; p6.slots[2].gold = 4567;
+  const sum = L.rosterSummary(p6);
+  ok(sum.length === 3 && sum[0].active && !sum[1].empty === false && sum[1].empty === true && !sum[2].empty, 'rosterSummary 槽位/active/空槽');
+  ok(sum[0].name === '冒险者1' && sum[0].clsName === '见习者' && sum[2].name === '射手' && sum[2].clsName === '射手' && sum[2].level === 10 && sum[2].stage === 18 && sum[2].stageText === L.stageLabel(18) && sum[2].gold === 4567 && sum[2].avatar === 'avatar_archer', 'rosterSummary 字段（职业名/等级/关卡/金币/头像键）');
+  const sumP = L.rosterSummary(p6);
+  ok(sumP[0].avatar === 'avatar_novice' && sumP[0].stageText === L.stageLabel(1), 'rosterSummary 初始角色');
+}
+
 console.log(`\n单元测试：${pass} 通过，${fail} 失败`);
 process.exit(fail ? 1 : 0);

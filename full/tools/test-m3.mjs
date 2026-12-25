@@ -211,7 +211,7 @@ await click('#modalBody #mOk'); await sleep(200);
 
 // 6) 持久化
 await sleep(2300);
-const saved = await js(`(function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { level: s.level, books: s.books, skillLv: s.skillLv, ore: s.mine.ore, depth: s.mine.depth, techAtk: s.mine.tech.atk, chDps: s.challenges.dps.n, chBest: s.chBest, chSlot: s.chSlot, plots: s.manor.plots.map(function(p){return p.crop;}), ach: Object.keys(s.ach||{}).length, life: s.life, flags: s.flags }; })()`);
+const saved = await js(`(function(){ var s = (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })(); return { level: s.level, books: s.books, skillLv: s.skillLv, ore: s.mine.ore, depth: s.mine.depth, techAtk: s.mine.tech.atk, chDps: s.challenges.dps.n, chBest: s.chBest, chSlot: s.chSlot, plots: s.manor.plots.map(function(p){return p.crop;}), ach: Object.keys(s.ach||{}).length, life: s.life, flags: s.flags }; })()`);
 const cur = await snap();
 ok(saved.skillLv === cur.skillLv && saved.books === cur.books && saved.ore === cur.ore && saved.depth === cur.depth && saved.techAtk === cur.tech.atk && saved.ach === cur.ach && saved.chDps === cur.ch.dps && saved.chBest.dps === 'D' && saved.chSlot === 'weapon', 'M3 字段与试炼字段已自动落盘', saved);
 

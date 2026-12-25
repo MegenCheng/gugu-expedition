@@ -74,7 +74,7 @@ for (let r = 1; r <= ROUNDS; r++) {
     if (!mo.classList.contains('hidden')) { var ok = document.querySelector('#modalBody .btn-primary, #modalBody #mOk'); if (ok) ok.click(); }
   })()`);
   await sleep(STEP * 1000);
-  const st = JSON.parse(await ev(`JSON.stringify((function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { stage: s.stage, lvl: s.level, cls: s.cls, power: document.getElementById('powerVal').textContent, gold: document.getElementById('goldVal').textContent, lamp: s.lampLv, oil: Math.floor(s.oil), cleared: s.cleared, comps: s.companions.unlocked.length }; })())`));
+  const st = JSON.parse(await ev(`JSON.stringify((function(){ var s = (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })(); return { stage: s.stage, lvl: s.level, cls: s.cls, power: document.getElementById('powerVal').textContent, gold: document.getElementById('goldVal').textContent, lamp: s.lampLv, oil: Math.floor(s.oil), cleared: s.cleared, comps: s.companions.unlocked.length }; })())`));
   rows.push({ t: r * STEP, ...st });
   if (r === 6) await shot('playtest-a.png');
   if (r === 12) await shot('playtest-b.png');

@@ -138,7 +138,7 @@ ok(up1.cap === 1 && up1.top.indexOf('/ 72') >= 0 && up1.banner.indexOf('72 格')
 /* 扩到 96 再点一下确认无按钮 */
 const oreBefore = up1.ore;
 await click('#btnBagUp'); await sleep(380);
-let up2 = await js(`(function(){ var s = GG.state.save; return { cap: s.bag.cap, top: document.querySelector('.bag-top').innerText, banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, hasBtn: !!document.getElementById('btnBagUp'), tip: (document.querySelector('.bag-up-tip')||{innerText:''}).innerText, ore: s.mine.ore, gold: s.gold, persisted: JSON.parse(localStorage.getItem('${KEY}')).bag.cap }; })()`);
+let up2 = await js(`(function(){ var s = GG.state.save; return { cap: s.bag.cap, top: document.querySelector('.bag-top').innerText, banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, hasBtn: !!document.getElementById('btnBagUp'), tip: (document.querySelector('.bag-up-tip')||{innerText:''}).innerText, ore: s.mine.ore, gold: s.gold, persisted: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().bag.cap }; })()`);
 ok(up2.cap === 2 && up2.top.indexOf('/ 96') >= 0 && up2.banner.indexOf('96 格') >= 0 && !up2.hasBtn && up2.tip.indexOf('最大 96 格') >= 0, '第二次扩容：72→96 格，达到上限', up2);
 ok(up2.ore === oreBefore - 200 && up2.persisted === 2, '扩容扣 200 矿石并落盘 cap=2', { oreBefore, ore: up2.ore, persisted: up2.persisted });
 await click('#modalBody #mOk'); await sleep(220);
@@ -156,9 +156,9 @@ await click('#modalBody #mOk'); await sleep(220);
 await click('#btnSettings'); await sleep(340);
 let set1 = await js(`(function(){ return { title: modalTitle.textContent, music: document.getElementById('setMusic').textContent, saveMusic: GG.state.save.music, audioOn: GG.Audio.isMusicEnabled(), exp: document.getElementById('expArea').value.slice(0, 6), area: document.getElementById('impArea').getAttribute('placeholder') }; })()`);
 ok(set1.title === '设置' && set1.music === '已开启' && set1.saveMusic === true && set1.audioOn === true, '设置页音乐开关默认开启', set1);
-ok(set1.exp === 'GUGU6.' && set1.area.indexOf('GUGU6.') >= 0 && set1.area.indexOf('GUGU2.') >= 0 && set1.area.indexOf('GUGU4.') >= 0 && set1.area.indexOf('GUGU5.') >= 0, '设置页导出 GUGU6.，导入提示兼容旧码（GUGU2–5）', set1);
+ok(set1.exp === 'GUGU7.' && set1.area.indexOf('GUGU7.') >= 0 && set1.area.indexOf('GUGU6.') >= 0 && set1.area.indexOf('GUGU2.') >= 0 && set1.area.indexOf('GUGU4.') >= 0 && set1.area.indexOf('GUGU5.') >= 0, '设置页导出 GUGU7.（账号级），导入提示兼容旧码（GUGU2–6）', set1);
 await click('#setMusic'); await sleep(220);
-let set2 = await js(`(function(){ return { text: document.getElementById('setMusic').textContent, saveMusic: GG.state.save.music, audioOn: GG.Audio.isMusicEnabled(), persisted: JSON.parse(localStorage.getItem('${KEY}')).music }; })()`);
+let set2 = await js(`(function(){ return { text: document.getElementById('setMusic').textContent, saveMusic: GG.state.save.music, audioOn: GG.Audio.isMusicEnabled(), persisted: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().music }; })()`);
 ok(set2.text === '已关闭' && set2.saveMusic === false && set2.audioOn === false && set2.persisted === false, '关闭音乐：开关/存档/音频立即生效并落盘', set2);
 await click('#setMusic'); await sleep(200);
 ok((await ev(`GG.state.save.music && GG.Audio.isMusicEnabled()`)) === true, '再次打开音乐恢复');
@@ -177,7 +177,7 @@ await click('#modalBody #mOk'); await sleep(220);
 ok(m1 === 'tower' && m2 === 'boss' && m3 === 'battle' && m4 === 'title', '音乐模式：塔 tower / BOSS boss / 普通战斗 battle / 弹窗 title（' + [m1, m2, m3, m4].join(',') + '）', [m1, m2, m3, m4]);
 
 /* 持久化检查 */
-const persisted = await js(`(function(){ var s = JSON.parse(localStorage.getItem('${KEY}')); return { v: s.v, cap: s.bag.cap, runes: s.runes, music: s.music, companions: s.companions.unlocked.length, ach: Object.keys(s.ach || {}).length }; })()`);
+const persisted = await js(`(function(){ var s = (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })(); return { v: s.v, cap: s.bag.cap, runes: s.runes, music: s.music, companions: s.companions.unlocked.length, ach: Object.keys(s.ach || {}).length }; })()`);
 ok(persisted.v === 6 && persisted.cap === 2 && persisted.runes.join('|') === 'greed|tough|bulwark' && persisted.music === true && persisted.companions === 8, 'M4.2 字段已落盘 v6', persisted);
 
 /* ================= 5) 低进度档：符文未解锁置灰 ================= */

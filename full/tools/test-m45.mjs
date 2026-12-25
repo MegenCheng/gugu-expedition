@@ -1,4 +1,4 @@
-// v1.7 端到端测试：灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设（v1.8 起存档 v6 / GUGU6）
+// v1.7 端到端测试：灯焰爆发 / 2 倍速 / 套装保护 / 构筑预设（v2.0 起账号档案 v7 / GUGU7，角色仍 v6）
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import path from 'node:path';
@@ -158,7 +158,7 @@ ok(unlock.toast.indexOf('2 倍速') >= 0 && unlock.ticker.indexOf('2 倍速') >=
 let t0 = await ev(`GG.Battle.state.time`); await sleep(800); let t1 = await ev(`GG.Battle.state.time`);
 const d1 = t1 - t0;
 await click('#btnSpeed'); await sleep(120);
-const on = await js(`(function(){ var s = GG.state.save, b = document.getElementById('btnSpeed'); return { fast: s.fast, text: b.textContent, cls: b.classList.contains('on'), toast: document.getElementById('toast').textContent, stored: JSON.parse(localStorage.getItem('${KEY}')).fast }; })()`);
+const on = await js(`(function(){ var s = GG.state.save, b = document.getElementById('btnSpeed'); return { fast: s.fast, text: b.textContent, cls: b.classList.contains('on'), toast: document.getElementById('toast').textContent, stored: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().fast }; })()`);
 ok(on.fast === true && on.text === '2x' && on.cls === true && on.toast.indexOf('2x') >= 0 && on.stored === true, '切换到 2x：按钮/提示/落盘', on);
 t0 = await ev(`GG.Battle.state.time`); await sleep(800); t1 = await ev(`GG.Battle.state.time`);
 const d2 = t1 - t0;
@@ -218,7 +218,7 @@ ok(prot1.ticker.indexOf('拆散菇菇套（2→0）') >= 0 && prot1.ticker.index
 
 /* 关闭保护：同样掉落会换上 */
 await click('[data-setprotect="0"]'); await sleep(300);
-const offUi = await js(`(function(){ var s = GG.state.save; var on = document.querySelector('[data-setprotect="1"]'), off = document.querySelector('[data-setprotect="0"]'); return { protect: s.setProtect, onOn: on.classList.contains('on'), offOn: off.classList.contains('on'), banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, stored: JSON.parse(localStorage.getItem('${KEY}')).setProtect }; })()`);
+const offUi = await js(`(function(){ var s = GG.state.save; var on = document.querySelector('[data-setprotect="1"]'), off = document.querySelector('[data-setprotect="0"]'); return { protect: s.setProtect, onOn: on.classList.contains('on'), offOn: off.classList.contains('on'), banner: (document.querySelector('.res-banner')||{innerText:''}).innerText, stored: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().setProtect }; })()`);
 ok(offUi.protect === false && offUi.onOn === false && offUi.offOn === true && offUi.banner.indexOf('关闭') >= 0 && offUi.stored === false, '背包弹窗关闭保护并落盘', offUi);
 await ev(`(function(){ window.__origRoll = GG.L.rollDrop; GG.L.rollDrop = function(){ return { item: { slot:'weapon', rar:5, ilvl:30, set:0, affixes:[], lock:0 }, pity: 0 }; }; })()`);
 await click('#btnLamp'); await sleep(300);
@@ -338,13 +338,13 @@ await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, devi
 /* 设置页版本 / 导出码 / 导入提示 */
 await click('#btnSettings'); await sleep(300);
 const setUi = await js(`(function(){ var a = document.getElementById('expArea'); var imp = document.getElementById('impArea'); var note = document.querySelector('.set-note'); return { exp: a.value.slice(0, 6), imp: imp.placeholder, note: note ? note.textContent : '' }; })()`);
-ok(setUi.exp === 'GUGU6.' && setUi.imp.indexOf('GUGU6.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v1.9.2') >= 0, '设置页：GUGU6 导出码 / 导入提示 / v1.9.2 文案', setUi);
+ok(setUi.exp === 'GUGU7.' && setUi.imp.indexOf('GUGU7.') >= 0 && setUi.imp.indexOf('GUGU6.') >= 0 && setUi.imp.indexOf('GUGU4.') >= 0 && setUi.note.indexOf('v2.0.0') >= 0, '设置页：GUGU7 账号导出码 / 导入提示 / v2.0.0 文案', setUi);
 await click('#mOk'); await sleep(220);
 
 /* 刷新后预设与存档字段保留 */
 await reload();
 const persisted = await js(`(function(){ var s = GG.state.save; return { v: s.v, p0: s.presets[0], p1: !!s.presets[1], protect: s.setProtect, nextUid: s.nextUid, uid: s.equipped.weapon.uid, bagUidOk: s.bag.items.every(function(it){ return it.uid > 0; }) }; })()`);
-ok(persisted.v === 6 && persisted.p0 === null && persisted.p1 === true && persisted.protect === true && persisted.nextUid > 0 && persisted.uid > 0 && persisted.bagUidOk, '刷新后：v6 存档、预设 2 保留、预设 1 已清空、保护开启、uid 齐全', persisted);
+ok(persisted.v === 6 && persisted.p0 === null && persisted.p1 === true && persisted.protect === true && persisted.nextUid > 0 && persisted.uid > 0 && persisted.bagUidOk, '刷新后：v6 角色存档、预设 2 保留、预设 1 已清空、保护开启、uid 齐全', persisted);
 
 /* ?art=0 回退下功能照常 */
 await send('Page.navigate', { url: URL + '?art=0' }); await sleep(950);

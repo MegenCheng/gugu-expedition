@@ -340,7 +340,7 @@ await shot('m46-04-challenge-modal.png');
 
 /* 2.1 部位切换落盘 */
 await click('[data-chslot="ring"]'); await sleep(200);
-const slotSwitch = await js(`(function(){ return { slot: GG.state.save.chSlot, stored: JSON.parse(localStorage.getItem('${KEY}')).chSlot, on: (document.querySelector('.ch-slot-btn.on')||{}).getAttribute ? document.querySelector('.ch-slot-btn.on').getAttribute('data-chslot') : '', onN: document.querySelectorAll('.ch-slot-btn.on').length }; })()`);
+const slotSwitch = await js(`(function(){ return { slot: GG.state.save.chSlot, stored: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().chSlot, on: (document.querySelector('.ch-slot-btn.on')||{}).getAttribute ? document.querySelector('.ch-slot-btn.on').getAttribute('data-chslot') : '', onN: document.querySelectorAll('.ch-slot-btn.on').length }; })()`);
 ok(slotSwitch.slot === 'ring' && slotSwitch.stored === 'ring' && slotSwitch.on === 'ring' && slotSwitch.onN === 1, '部位切换：chSlot=ring 落盘、高亮唯一', slotSwitch);
 
 /* 2.2 进入限时爆发：次数扣除、训练桩、HUD、导航屏蔽 */
@@ -349,7 +349,7 @@ await click('[data-ch="dps"]'); await sleep(450);
 const dpsStart = await js(`(function(){
   var B = GG.Battle.state, ch = B.challenge, s = GG.state.save;
   return {
-    inCh: !!ch, mode: ch && ch.mode, key: ch && ch.key, n: s.challenges.dps.n, stored: JSON.parse(localStorage.getItem('${KEY}')).challenges.dps.n,
+    inCh: !!ch, mode: ch && ch.mode, key: ch && ch.key, n: s.challenges.dps.n, stored: (function(){ var __p = JSON.parse(localStorage.getItem('${KEY}')); return __p.slots ? __p.slots[__p.active] : __p; })().challenges.dps.n,
     dummy: B.enemies.filter(function(e){ return e.dummy; }).length,
     dummyX: B.enemies[0] ? Math.round(B.enemies[0].x - B.hero.x) : -1,
     label: stageLabel.textContent, cnt: stageCount.textContent, quit: !btnQuit.classList.contains('hidden'),
@@ -644,10 +644,10 @@ await click('#modalBody #mOk'); await sleep(200);
 /* 6.1 导出码 */
 await click('#btnSettings'); await sleep(350);
 const exp = await js(`(function(){ var v = document.getElementById('expArea').value; var note = (document.querySelector('.set-note')||{}).textContent || ''; var ph = (document.getElementById('impArea')||{}).placeholder || ''; return { prefix: v.slice(0, 6), len: v.length, note: note, ph: ph }; })()`);
-ok(exp.prefix === 'GUGU6.' && exp.len > 100, '导出存档码以 GUGU6. 开头', exp);
-ok(exp.note.indexOf('v1.9.2') >= 0 && exp.ph.indexOf('GUGU6.') >= 0 && exp.ph.indexOf('GUGU5.') >= 0, '设置页版本 v1.9.2、导入提示 GUGU6（兼容 GUGU5）', exp);
+ok(exp.prefix === 'GUGU7.' && exp.len > 100, '导出账号存档码以 GUGU7. 开头', exp);
+ok(exp.note.indexOf('v2.0.0') >= 0 && exp.ph.indexOf('GUGU7.') >= 0 && exp.ph.indexOf('GUGU6.') >= 0 && exp.ph.indexOf('GUGU5.') >= 0, '设置页版本 v2.0.0、导入提示 GUGU7（兼容旧码 GUGU2–6）', exp);
 await shot('m46-13-settings.png');
-/* 6.2 导入 GUGU5 旧档（含旧 dungeons 字段）：新字段默认、life.dungeon 保留、dungeons 丢弃 */
+/* 6.2 导入 GUGU5 旧档（含旧 dungeons 字段）：旧版单角色码只覆盖当前槽位；新字段默认、life.dungeon 保留、dungeons 丢弃 */
 const old5 = L.newSave(Date.now());
 old5.v = 5;
 old5.stage = 33; old5.cleared = 32; old5.level = 28; old5.cls = 'mage'; old5.gold = 12345; old5.lampLv = 9;
@@ -665,13 +665,16 @@ const mig5 = await js(`(function(){ var s = GG.state.save; return { v: s.v, stag
 ok(mig5.v === 6 && mig5.stage === 33 && mig5.level === 28 && mig5.cls === 'mage' && mig5.gold === 12345, 'GUGU5 导入：主体进度不变、迁移为 v6', mig5);
 ok(mig5.ch.dps === 2 && mig5.ch.survive === 2 && mig5.ch.bossrush === 2 && mig5.ch.restrict === 2 && mig5.best.dps === '' && mig5.best.restrict === '' && mig5.slot === 'weapon', 'GUGU5 迁移：试炼次数满 2/2、最佳全空、部位 weapon', mig5);
 ok(mig5.life === 17 && mig5.hasDungeons === false && mig5.weaponUid === 7 && mig5.weaponRar === 4, 'GUGU5 迁移：life.dungeon 保留、旧 dungeons 丢弃、装备/uid 不变', mig5);
-ok(mig5.toast.indexOf('导入成功') >= 0 && mig5.modal === false, '导入成功提示并关闭弹窗', mig5.toast);
-/* 再导入回刚才的 GUGU6 存档 */
+ok(mig5.toast.indexOf('导入成功') >= 0 && mig5.toast.indexOf('旧版') >= 0 && mig5.modal === false, '旧版码导入成功提示（导入到当前角色）并关闭弹窗', mig5.toast);
+/* 再导入回刚才的 GUGU7 账号存档（整号替换需确认） */
 await click('#btnSettings'); await sleep(350);
 await ev(`(function(){ var a = document.getElementById('impArea'); a.value = ${JSON.stringify(code6)}; document.getElementById('btnImport').click(); })()`);
-await sleep(500);
-const mig6 = await js(`(function(){ var s = GG.state.save; return { stage: s.stage, best: s.chBest, slot: s.chSlot, chDps: s.challenges.dps.n, life: s.life.dungeon, v: s.v }; })()`);
-ok(mig6.v === 6 && mig6.stage === stage0 && mig6.best.dps === 'S' && mig6.best.bossrush === 'S' && mig6.best.restrict === nrEnd.res.tier && mig6.slot === 'ring' && mig6.chDps === 0, 'GUGU6 往返导入：chBest/chSlot/次数/life 完整还原', mig6);
+await sleep(320);
+const impConfirm = await js(`(function(){ return { title: document.getElementById('modalTitle').textContent, ok: !!document.querySelector('#imOk'), cancel: !!document.querySelector('#imCancel') }; })()`);
+ok(impConfirm.title === '导入账号存档' && impConfirm.ok && impConfirm.cancel, 'GUGU7 整号导入弹出确认提示（可取消）', impConfirm);
+await click('#imOk'); await sleep(500);
+const mig6 = await js(`(function(){ var s = GG.state.save; return { stage: s.stage, best: s.chBest, slot: s.chSlot, chDps: s.challenges.dps.n, life: s.life.dungeon, v: s.v, pv: GG.state.profile && GG.state.profile.v, chars: GG.state.profile.slots.filter(Boolean).length }; })()`);
+ok(mig6.v === 6 && mig6.pv === 7 && mig6.chars === 1 && mig6.stage === stage0 && mig6.best.dps === 'S' && mig6.best.bossrush === 'S' && mig6.best.restrict === nrEnd.res.tier && mig6.slot === 'ring' && mig6.chDps === 0, 'GUGU7 整号往返导入：档案 v7 / chBest/chSlot/次数/life 完整还原', mig6);
 /* 6.3 刷新保留 */
 await sleep(2300);
 await reload();

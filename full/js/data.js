@@ -8,6 +8,16 @@
   D.SAVE_KEY = 'gugu_expedition_save_v2';
   D.OLD_SAVE_KEY = 'gugu_expedition_save_v1';
 
+  /* ================= v2.0：多角色（角色槽 / 独立进度） ================= */
+  D.ROSTER_MAX = 3;              /* 角色槽数：每槽是一份完整独立角色存档 */
+  D.ROSTER_NAME_MAX = 8;         /* 角色名最多字数 */
+  D.GUIDE_STEPS = 4;             /* 新手引导步数（与 ui.js GUIDE 长度一致） */
+  D.ROSTER_QUICK = {             /* 快速起步：Lv.10 自选基础职业 + 起步补给 */
+    level: 10, gold: 500, oil: 30, books: 2,
+    classes: ['warrior', 'mage', 'archer'],
+    starterSlot: 'weapon', starterRar: 2, starterIlvl: 10, starterSet: 1
+  };
+
   /* 品质：名称 / 颜色 / 倍率 / 词条条数 */
   D.RARITIES = [
     { key: 'common', name: '普通', color: '#9aa4b2', mult: 1.00, affixes: 0 },

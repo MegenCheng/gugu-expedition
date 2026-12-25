@@ -1016,7 +1016,7 @@
   function newSave(now) {
     now = now || Date.now();
     return {
-      v: 6, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
+      v: 6, name: '冒险者', createdAt: now, stage: 1, kills: 0, gold: 0, lampLv: 1, totalLamps: 0, pity: 0,
       oil: D.OIL_START, oilTs: now,
       level: 1, exp: 0, cls: 'novice',
       equipped: { weapon: null, helmet: null, armor: null, boots: null, necklace: null, ring: null },
@@ -1069,6 +1069,8 @@
     now = now || Date.now();
     var s = newSave(now);
     if (!raw || typeof raw !== 'object') return s;
+    s.name = cleanName(raw.name, '冒险者');
+    s.createdAt = Math.max(0, Math.floor(Number(raw.createdAt) || now));
     s.stage = clamp(Math.floor(Number(raw.stage) || 1), 1, 99999);
     s.kills = clamp(Math.floor(Number(raw.kills) || 0), 0, D.ENEMIES_PER_STAGE);
     s.gold = Math.max(0, Math.floor(Number(raw.gold) || 0));
@@ -1273,6 +1275,203 @@
     } catch (e) { return null; }
   }
 
+  /* ================= v2.0：多角色档案（profile v7 / GUGU7.） ================= */
+  /* 角色名清洗：去控制字符与首尾空白，最长 D.ROSTER_NAME_MAX 字（按码点截断），空则用 fallback */
+  function cleanName(raw, fallback) {
+    var s = typeof raw === 'string' ? raw : '';
+    s = s.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\s+|\s+$/g, '');
+    if (!s) s = fallback || '冒险者';
+    var arr = Array.from ? Array.from(s) : s.split('');
+    if (arr.length > D.ROSTER_NAME_MAX) s = arr.slice(0, D.ROSTER_NAME_MAX).join('');
+    return s;
+  }
+  function rosterName(raw, fallback) { return cleanName(raw, fallback); }
+
+  /* 空档案：slot 0 放一名默认新手角色（冒险者1） */
+  function newProfile(now) {
+    now = now || Date.now();
+    var slots = [];
+    for (var i = 0; i < D.ROSTER_MAX; i++) slots.push(null);
+    var ch = newSave(now);
+    ch.name = '冒险者1'; ch.createdAt = now;
+    slots[0] = ch;
+    return { v: 7, active: 0, guideDone: false, settings: { sound: true, music: true }, slots: slots };
+  }
+
+  /* 接受 v7 档案 / v2–v6 单角色旧档（自动包成 slot 0）→ 清洗后的 profile */
+  function sanitizeProfile(raw, now) {
+    now = now || Date.now();
+    if (!raw || typeof raw !== 'object') return newProfile(now);
+    /* --- 旧版单角色存档迁移 --- */
+    if (!Array.isArray(raw.slots)) {
+      if (raw.v === undefined && raw.stage === undefined && raw.level === undefined) return newProfile(now);
+      var p0 = newProfile(now);
+      var ch0 = sanitizeSave(raw, now);
+      if (!(typeof raw.name === 'string' && raw.name.trim())) ch0.name = '冒险者1';
+      p0.slots[0] = ch0;
+      p0.active = 0;
+      p0.settings.sound = raw.sound !== false;
+      p0.settings.music = raw.music !== false;
+      p0.guideDone = (ch0.guideStep || 0) >= D.GUIDE_STEPS;
+      return p0;
+    }
+    /* --- v7 档案 --- */
+    var p = newProfile(now);
+    p.slots = [];
+    p.guideDone = !!raw.guideDone;
+    p.settings.sound = !raw.settings || raw.settings.sound !== false;
+    p.settings.music = !raw.settings || raw.settings.music !== false;
+    for (var i = 0; i < D.ROSTER_MAX; i++) {
+      var rs = raw.slots[i];
+      if (rs && typeof rs === 'object') {
+        var ch = sanitizeSave(rs, now);
+        if (!(typeof rs.name === 'string' && rs.name.trim())) ch.name = '冒险者' + (i + 1);
+        p.slots.push(ch);
+        if ((ch.guideStep || 0) >= D.GUIDE_STEPS) p.guideDone = true;
+      } else {
+        p.slots.push(null);
+      }
+    }
+    var any = false, a;
+    for (i = 0; i < p.slots.length; i++) if (p.slots[i]) { any = true; break; }
+    if (!any) {
+      var d = newSave(now); d.name = '冒险者1';
+      p.slots[0] = d; p.active = 0;
+      return p;
+    }
+    a = Math.floor(Number(raw.active));
+    if (!(a >= 0 && a < D.ROSTER_MAX) || !p.slots[a]) {
+      a = 0;
+      for (i = 0; i < p.slots.length; i++) if (p.slots[i]) { a = i; break; }
+    }
+    p.active = a;
+    return p;
+  }
+
+  /* 账号级导出码 GUGU7.（含全部角色 / active / 设置） */
+  function encodeProfile(profile) {
+    var b = b64encode(JSON.stringify(profile)).replace(/=+$/, '');
+    return 'GUGU7.' + b + '.' + checksum(b);
+  }
+  /* 解析导出码：GUGU7 → { kind:'profile', profile }；GUGU2–6 → { kind:'legacy', save }；无效 null */
+  function decodeProfileCode(code) {
+    code = String(code || '').trim();
+    try {
+      var m7 = /^GUGU7\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(code);
+      if (m7) {
+        if (checksum(m7[1]) !== m7[2]) return null;
+        return { kind: 'profile', profile: sanitizeProfile(JSON.parse(b64decode(m7[1]))) };
+      }
+      var m6 = /^GUGU(?:2|3|4|5|6)\.([A-Za-z0-9+/]+)\.([0-9a-f]+)$/.exec(code);
+      if (m6) {
+        if (checksum(m6[1]) !== m6[2]) return null;
+        return { kind: 'legacy', save: sanitizeSave(JSON.parse(b64decode(m6[1]))) };
+      }
+      return null;
+    } catch (e) { return null; }
+  }
+
+  /* 角色卡片摘要（UI 角色列表用） */
+  function rosterSummary(profile) {
+    var out = [];
+    for (var i = 0; i < D.ROSTER_MAX; i++) {
+      var ch = profile && profile.slots && profile.slots[i];
+      if (!ch) { out.push({ idx: i, empty: true }); continue; }
+      var cls = classOf(ch);
+      out.push({
+        idx: i, empty: false, active: i === profile.active,
+        name: ch.name || ('冒险者' + (i + 1)), cls: ch.cls, clsName: cls.name, tier: cls.tier || 0,
+        level: ch.level || 1, stage: ch.stage || 1, stageText: stageLabel(ch.stage || 1),
+        cleared: ch.cleared || 0, gold: ch.gold || 0,
+        avatar: 'avatar_' + (D.CLASSES[ch.cls] ? ch.cls : 'novice')
+      });
+    }
+    return out;
+  }
+
+  /* 创建角色：opts = { slot?, name?, start:'novice'|'quick', cls? }；返回 { ok, slot, save, quick } */
+  function rosterCreate(profile, opts, now) {
+    opts = opts || {}; now = now || Date.now();
+    if (!profile || !Array.isArray(profile.slots)) return { ok: false, reason: 'bad' };
+    var idx = -1, i;
+    if (typeof opts.slot === 'number' && opts.slot >= 0 && opts.slot < D.ROSTER_MAX && !profile.slots[opts.slot]) idx = opts.slot;
+    if (idx < 0) for (i = 0; i < D.ROSTER_MAX; i++) if (!profile.slots[i]) { idx = i; break; }
+    if (idx < 0) return { ok: false, reason: 'full' };
+    var ch = newSave(now);
+    ch.createdAt = now;
+    var q = D.ROSTER_QUICK;
+    var quick = opts.start === 'quick' && q.classes.indexOf(opts.cls) >= 0;
+    if (quick) {
+      ch.cls = opts.cls;
+      ch.level = q.level; ch.exp = 0;
+      ch.gold = q.gold;
+      ch.oil = Math.min(D.OIL_CAP_MAX, q.oil); ch.oilTs = now;
+      ch.books = q.books;
+      var rngF = function () { return 0.5; };
+      ch.equipped[q.starterSlot] = {
+        uid: ch.nextUid++, slot: q.starterSlot, rar: q.starterRar, ilvl: q.starterIlvl, set: q.starterSet,
+        affixes: [{ k: 'atk', v: affixValue('atk', q.starterIlvl, rngF) }], lock: 0
+      };
+      ch.slotEnh[q.starterSlot] = 0;
+      autoFillSkills(ch);
+      autoFillRunes(ch);
+      unlockCheck(ch);
+    }
+    ch.name = cleanName(opts.name, '冒险者' + (idx + 1));
+    if (profile.guideDone) ch.guideStep = D.GUIDE_STEPS;
+    profile.slots[idx] = ch;
+    return { ok: true, slot: idx, save: ch, quick: quick };
+  }
+
+  /* 切换当前角色：只校验并设置 active；返回 { ok, from, slot, save } */
+  function rosterSwitch(profile, idx) {
+    if (!profile || !Array.isArray(profile.slots)) return { ok: false, reason: 'bad' };
+    idx = Math.floor(Number(idx));
+    if (!(idx >= 0 && idx < D.ROSTER_MAX) || !profile.slots[idx]) return { ok: false, reason: 'empty' };
+    var from = profile.active;
+    profile.active = idx;
+    return { ok: true, from: from, slot: idx, save: profile.slots[idx] };
+  }
+
+  /* 删除角色：任意槽可删；删当前角色则自动切到剩余进度最高者，全都为空时自动建一名 Lv.1 新手 */
+  function rosterDelete(profile, idx) {
+    if (!profile || !Array.isArray(profile.slots)) return { ok: false, reason: 'bad' };
+    idx = Math.floor(Number(idx));
+    if (!(idx >= 0 && idx < D.ROSTER_MAX) || !profile.slots[idx]) return { ok: false, reason: 'empty' };
+    var wasActive = profile.active === idx, i;
+    profile.slots[idx] = null;
+    var active = profile.active, switched = false, created = false;
+    if (wasActive) {
+      var best = -1, bestScore = -1;
+      for (i = 0; i < D.ROSTER_MAX; i++) {
+        var s = profile.slots[i]; if (!s) continue;
+        var sc = (s.stage || 1) * 100000 + (s.level || 1) * 1000 + (s.cleared || 0);
+        if (sc > bestScore) { bestScore = sc; best = i; }
+      }
+      if (best >= 0) { active = best; switched = true; }
+      else {
+        var r = rosterCreate(profile, { slot: idx, start: 'novice', name: '冒险者' + (idx + 1) }, Date.now());
+        active = r.slot; created = true;
+      }
+    }
+    profile.active = active;
+    return { ok: true, active: active, switched: switched, created: created, save: profile.slots[active] };
+  }
+
+  /* 旧版单角色码（GUGU2–6）导入：覆盖当前槽位（其它角色保留），并沿用旧档的音效/音乐设置 */
+  function rosterImportLegacy(profile, save, now) {
+    now = now || Date.now();
+    if (!profile || !Array.isArray(profile.slots) || !save) return { ok: false, reason: 'bad' };
+    var idx = (profile.active >= 0 && profile.active < D.ROSTER_MAX) ? profile.active : 0;
+    var ch = sanitizeSave(save, now);
+    if (!(typeof save.name === 'string' && save.name.trim()) || ch.name === '冒险者') ch.name = '冒险者' + (idx + 1);
+    profile.slots[idx] = ch;
+    if (save.sound !== undefined) profile.settings.sound = save.sound !== false;
+    if (save.music !== undefined) profile.settings.music = save.music !== false;
+    if ((ch.guideStep || 0) >= D.GUIDE_STEPS) profile.guideDone = true;
+    return { ok: true, slot: idx, save: ch };
+  }
+
   /* ================= v1.8：试炼次数恢复（替代旧副本） ================= */
   function recoverChallenges(save, now) {
     now = now || Date.now();
@@ -1422,6 +1621,9 @@
     classOf: classOf, evolveInfo: evolveInfo, evolve: evolve, unlockCheck: unlockCheck, toggleTeam: toggleTeam,
     newSave: newSave, sanitizeSave: sanitizeSave, sanitizeItem: sanitizeItem, sanitizeBagItem: sanitizeBagItem,
     encodeSave: encodeSave, decodeSave: decodeSave,
+    cleanName: cleanName, rosterName: rosterName, newProfile: newProfile, sanitizeProfile: sanitizeProfile,
+    encodeProfile: encodeProfile, decodeProfileCode: decodeProfileCode, rosterSummary: rosterSummary,
+    rosterCreate: rosterCreate, rosterSwitch: rosterSwitch, rosterDelete: rosterDelete, rosterImportLegacy: rosterImportLegacy,
     recoverChallenges: recoverChallenges, challengeNextIn: challengeNextIn,
     stageAffix: stageAffix, challengeDef: challengeDef, challengeRestriction: challengeRestriction,
     challengeEnemy: challengeEnemy, challengeTier: challengeTier, challengeReward: challengeReward, betterTier: betterTier,

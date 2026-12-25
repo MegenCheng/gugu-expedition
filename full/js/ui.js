@@ -22,7 +22,7 @@
   }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
-  var S = GG.state = GG.state || { save: null, stats: null, power: 0, dirty: true };
+  var S = GG.state = GG.state || { save: null, profile: null, stats: null, power: 0, dirty: true };
   function save() { return S.save; }
 
   /* ================= 存储：Android 桥优先，其次 localStorage ================= */
@@ -46,20 +46,53 @@
     }
   };
 
+  /* v2.0：存储里是一份账号档案 profile（v7：多角色槽 + 设置）；旧单角色存档自动迁移为 slot 0 */
   function loadSave() {
     var raw = Store.read();
     if (raw) {
-      try { return L.sanitizeSave(JSON.parse(raw)); } catch (e) { /* fallthrough */ }
+      try { return L.sanitizeProfile(JSON.parse(raw)); } catch (e) { /* fallthrough */ }
     }
     try {
       var old = root.localStorage.getItem(D.OLD_SAVE_KEY);
-      if (old) return L.sanitizeSave(JSON.parse(old)); /* MVP v1 存档迁移 */
+      if (old) return L.sanitizeProfile(JSON.parse(old)); /* MVP v1 存档迁移 */
     } catch (e) { /* ignore */ }
-    return L.newSave();
+    return L.newProfile();
   }
   function writeSave() {
-    S.save.lastTime = Date.now();
-    try { Store.write(JSON.stringify(S.save)); } catch (e) { /* ignore */ }
+    var now = Date.now();
+    if (S.save) {
+      S.save.lastTime = now;
+      if (S.profile && S.save.guideStep >= D.GUIDE_STEPS) S.profile.guideDone = true;
+    }
+    var data = S.profile || S.save;
+    try { Store.write(JSON.stringify(data)); } catch (e) { /* ignore */ }
+  }
+  /* 把 S.save 绑定到当前 active 槽位并重算属性（不重置战斗/不写盘，调用方决定） */
+  function syncActive() {
+    var p = S.profile;
+    if (!p) { p = S.profile = L.newProfile(); }
+    if (!p.slots[p.active]) {
+      var first = -1;
+      for (var i = 0; i < p.slots.length; i++) if (p.slots[i]) { first = i; break; }
+      if (first < 0) { var r = L.rosterCreate(p, { slot: 0, start: 'novice', name: '冒险者1' }); first = r.slot || 0; }
+      p.active = first;
+    }
+    S.save = p.slots[p.active];
+    S.save.sound = p.settings.sound !== false;
+    S.save.music = p.settings.music !== false;
+    L.autoFillSkills(S.save);
+    L.autoFillRunes(S.save);
+    if (!L.canFast(S.save)) S.save.fast = false;
+    S.stats = L.computeStats(S.save);
+    S.power = L.power(S.stats);
+    syncSetFlags(S.stats);
+    S.dirty = true;
+    return S.save;
+  }
+  function applyAudioSettings() {
+    var st = (S.profile && S.profile.settings) || { sound: true, music: true };
+    A.setEnabled(st.sound !== false);
+    A.setMusicEnabled(st.music !== false);
   }
 
   /* ================= 灯油 ================= */
@@ -396,7 +429,7 @@
   }
   function syncMusic() { if (A && A.music) A.music(desiredMusicMode()); }
   function renderAll() {
-    renderSlots(); renderDetail(); renderHud();
+    renderSlots(); renderDetail(); renderHud(); updateRosterBtn();
   }
 
   function itemTag(it) {
@@ -725,6 +758,7 @@
     }
     var presetHtml = '<div class="cp-title">构筑预设<em>3 槽 · 一键切换</em></div><div class="cp-preset-list">' + presetCards + '</div>';
     var html =
+      '<div class="cp-roster-row"><span>当前角色：<b>' + escHtml(sv.name || '冒险者') + '</b> · 槽位 ' + (S.profile.active + 1) + '/' + D.ROSTER_MAX + '</span><button class="btn btn-soft cp-roster-btn" id="cpRoster">切换角色</button></div>' +
       '<div class="char-head">' +
         '<span class="char-avatar" style="background:' + (CLS_COLORS[sv.cls] || '#9aa4b2') + '">' + (artOn() ? '<img class="char-avatar-img" src="' + artOn().avatarUrl(sv.cls) + '" alt="">' : cls.name.charAt(0)) + '</span>' +
         '<div class="char-id"><div class="char-name">Lv.' + sv.level + ' ' + cls.name + '<i class="char-tier">' + tierLabel(cls) + '</i></div>' +
@@ -762,6 +796,8 @@
       '<div class="m-actions m-sticky"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('人物面板', html, function (body) {
       body.querySelector('#mOk').onclick = closeModal;
+      var cpRoster = body.querySelector('#cpRoster');
+      if (cpRoster) cpRoster.onclick = function () { openRosterModal(); };
       var upBtn = body.querySelector('#btnSkillUp');
       if (upBtn) upBtn.onclick = function () {
         var r = L.upgradeSkill(S.save);
@@ -1526,37 +1562,205 @@
     });
   }
 
+  /* ================= v2.0 多角色：顶栏头像 / 角色弹窗 / 切换 ================= */
+  function updateRosterBtn() {
+    var btn = $('btnRoster'); if (!btn || !S.save) return;
+    var art = artOn(), cls = L.classOf(S.save);
+    var img = $('rosterAv'), fb = $('rosterFb');
+    if (art && art.avatarUrl) {
+      img.src = art.avatarUrl(S.save.cls);
+      img.classList.remove('hidden'); fb.classList.add('hidden');
+    } else {
+      img.classList.add('hidden'); fb.classList.remove('hidden');
+      fb.textContent = cls.name.charAt(0);
+    }
+    btn.title = '角色：' + (S.save.name || '冒险者') + '（点此切换）';
+  }
+
+  /* 切换当前角色：保存旧角色 → 切换 active → 重算属性 → 战斗重置到新角色关卡（试炼中禁止） */
+  function switchCharacter(idx) {
+    if (!S.profile) return false;
+    if (challengeBusy()) return false;
+    idx = Math.floor(Number(idx));
+    if (idx === S.profile.active) { showToast('这已经是当前角色'); return false; }
+    if (!(idx >= 0 && idx < D.ROSTER_MAX) || !S.profile.slots[idx]) { showToast('该槽位还没有角色'); A.sfx('error'); return false; }
+    writeSave(); /* 旧角色 lastTime=now 落盘：非当前角色不累计离线收益 */
+    var r = L.rosterSwitch(S.profile, idx);
+    if (!r.ok) { showToast('无法切换角色'); A.sfx('error'); return false; }
+    syncActive();
+    applyAudioSettings();
+    Battle.resetAll();
+    setTicker('已切换：' + S.save.name + ' · ' + L.classOf(S.save).name + ' Lv.' + S.save.level + ' · ' + L.stageLabel(S.save.stage));
+    renderAll();
+    writeSave();
+    A.sfx('evolve');
+    showToast('已切换角色：' + S.save.name, 1600);
+    return true;
+  }
+
+  function openRosterModal() {
+    var busy = !!(Battle.state && Battle.state.challenge);
+    var list = L.rosterSummary(S.profile);
+    var art = artOn();
+    var cards = list.map(function (it) {
+      if (it.empty) {
+        return '<div class="roster-card empty" data-rempty="' + it.idx + '">' +
+          '<div class="roster-empty-txt">空角色位 ' + (it.idx + 1) + '</div>' +
+          '<button class="btn btn-soft roster-new-btn" data-rnew="' + it.idx + '"' + (busy ? ' disabled' : '') + '>＋ 创建新角色</button></div>';
+      }
+      var cls = D.CLASSES[it.cls] || D.CLASSES.novice;
+      var av = (art && art.avatarUrl) ? '<img src="' + art.avatarUrl(it.cls) + '" alt="">' : cls.name.charAt(0);
+      return '<div class="roster-card' + (it.active ? ' active' : '') + '" data-ridx="' + it.idx + '">' +
+        '<span class="roster-avatar" style="background:' + (CLS_COLORS[it.cls] || '#9aa4b2') + '">' + av + '</span>' +
+        '<div class="roster-info">' +
+          '<div class="roster-name">' + escHtml(it.name) + (it.active ? '<i class="roster-tag">当前</i>' : '') + '</div>' +
+          '<div class="roster-sub">' + escHtml(it.clsName) + ' Lv.' + it.level + ' · ' + escHtml(it.stageText) + '</div>' +
+          '<div class="roster-sub">金币 ' + fmt(it.gold) + ' · 槽位 ' + (it.idx + 1) + '</div>' +
+        '</div>' +
+        '<div class="roster-acts">' +
+          '<button class="btn ' + (it.active ? 'btn-ghost' : 'btn-primary') + ' roster-go-btn" data-rgo="' + it.idx + '"' + (it.active || busy ? ' disabled' : '') + '>' + (it.active ? '当前' : '进入') + '</button>' +
+          '<button class="btn btn-ghost roster-del-btn" data-rdel="' + it.idx + '" style="color:#d04a3a"' + (busy ? ' disabled' : '') + '>删除</button>' +
+        '</div></div>';
+    }).join('');
+    var Q = D.ROSTER_QUICK;
+    var html =
+      '<div class="roster-list">' + cards + '</div>' +
+      '<div class="roster-form hidden" id="rosterForm">' +
+        '<h4>创建新角色 <span id="rfSlot" style="font-weight:400;color:#9a8672"></span></h4>' +
+        '<input class="roster-input" id="rName" maxlength="' + D.ROSTER_NAME_MAX + '" placeholder="角色名（最多 ' + D.ROSTER_NAME_MAX + ' 字）" value="">' +
+        '<div class="rf-row"><div class="rf-label">开局方式</div><div class="rf-opts">' +
+          '<button class="rf-opt on" data-rstart="novice">Lv.1 见习者<small>完整新手成长</small></button>' +
+          '<button class="rf-opt" data-rstart="quick">Lv.10 快速起步<small>自选基础职业</small></button>' +
+        '</div></div>' +
+        '<div class="rf-row hidden" id="rfClsRow"><div class="rf-label">基础职业</div><div class="rf-opts">' +
+          '<button class="rf-opt on" data-rcls="warrior">战士<small>生命 / 防御</small></button>' +
+          '<button class="rf-opt" data-rcls="mage">法师<small>攻击 / 暴击</small></button>' +
+          '<button class="rf-opt" data-rcls="archer">射手<small>攻速 / 暴击</small></button>' +
+        '</div>' +
+        '<div class="rf-label" style="margin-top:6px">起步补给：金币 ' + Q.gold + ' · 灯油 ' + Q.oil + ' · 技能书 ' + Q.books + ' · 稀有武器 1 件</div></div>' +
+        '<div class="m-actions"><button class="btn btn-ghost" id="rCancel">取消</button><button class="btn btn-primary" id="rCreate">创建并进入</button></div>' +
+      '</div>' +
+      (busy ? '<div class="roster-note" style="color:#c05a2e">试炼进行中：完成或放弃试炼后再切换 / 创建 / 删除角色。</div>' : '') +
+      '<div class="roster-note">各角色的关卡、等级、职业、装备、金币、矿山、庄园、试炼与成就相互独立；音效/音乐与导出备份为账号级。非当前角色不累计离线收益。</div>' +
+      '<div class="m-actions"><button class="btn btn-ghost" id="mOk">关闭</button></div>';
+    openModal('角色', html, function (body) {
+      var form = body.querySelector('#rosterForm');
+      var pendSlot = -1, start = 'novice', pickCls = 'warrior';
+      function openForm(idx) {
+        if (busy) { showToast('试炼进行中，先完成或放弃', 1500); return; }
+        pendSlot = idx; start = 'novice'; pickCls = 'warrior';
+        body.querySelector('#rfSlot').textContent = '· 槽位 ' + (idx + 1);
+        body.querySelector('#rName').value = '冒险者' + (idx + 1);
+        form.classList.remove('hidden');
+        body.querySelectorAll('[data-rstart]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rstart') === 'novice'); });
+        body.querySelectorAll('[data-rcls]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-rcls') === 'warrior'); });
+        body.querySelector('#rfClsRow').classList.add('hidden');
+      }
+      body.querySelectorAll('[data-rnew]').forEach(function (b) {
+        b.onclick = function () { openForm(Number(b.getAttribute('data-rnew'))); };
+      });
+      body.querySelectorAll('[data-rstart]').forEach(function (b) {
+        b.onclick = function () {
+          start = b.getAttribute('data-rstart');
+          body.querySelectorAll('[data-rstart]').forEach(function (x) { x.classList.toggle('on', x === b); });
+          body.querySelector('#rfClsRow').classList.toggle('hidden', start !== 'quick');
+        };
+      });
+      body.querySelectorAll('[data-rcls]').forEach(function (b) {
+        b.onclick = function () {
+          pickCls = b.getAttribute('data-rcls');
+          body.querySelectorAll('[data-rcls]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        };
+      });
+      body.querySelector('#rCancel').onclick = function () { form.classList.add('hidden'); pendSlot = -1; };
+      body.querySelector('#rCreate').onclick = function () {
+        if (busy) { showToast('试炼进行中，先完成或放弃', 1500); return; }
+        if (pendSlot < 0) return;
+        var name = body.querySelector('#rName').value;
+        var r = L.rosterCreate(S.profile, { slot: pendSlot, name: name, start: start, cls: pickCls }, Date.now());
+        if (!r.ok) { showToast(r.reason === 'full' ? '角色位已满' : '创建失败', 1500); A.sfx('error'); return; }
+        writeSave();
+        L.rosterSwitch(S.profile, r.slot);
+        syncActive();
+        applyAudioSettings();
+        Battle.resetAll();
+        setTicker('已创建角色：' + S.save.name + ' · ' + L.classOf(S.save).name + ' Lv.' + S.save.level + ' · 新旅程开始！');
+        renderAll(); writeSave();
+        closeModal();
+        A.sfx('evolve');
+        showToast('创建成功，已进入：' + S.save.name, 1800);
+      };
+      body.querySelectorAll('[data-rgo]').forEach(function (b) {
+        b.onclick = function () {
+          var idx = Number(b.getAttribute('data-rgo'));
+          if (switchCharacter(idx)) closeModal();
+        };
+      });
+      body.querySelectorAll('[data-rdel]').forEach(function (b) {
+        b.onclick = function () {
+          if (busy) { showToast('试炼进行中，先完成或放弃', 1500); return; }
+          var idx = Number(b.getAttribute('data-rdel'));
+          var it = L.rosterSummary(S.profile)[idx];
+          if (!it || it.empty) return;
+          openModal('删除角色', '<p>将删除角色「<b>' + escHtml(it.name) + '</b>」（' + escHtml(it.clsName) + ' Lv.' + it.level + ' · ' + escHtml(it.stageText) + '）。</p>' +
+            '<p style="font-size:12px;color:#a08a76">该角色独立拥有的关卡进度、装备、金币、矿山、庄园、试炼与成就将全部清空，无法恢复。</p>' +
+            '<div class="m-actions"><button class="btn btn-ghost" id="rdCancel">取消</button><button class="btn btn-primary" id="rdOk" style="background:linear-gradient(180deg,#ff7a6a,#e8503d);box-shadow:0 3px 0 #b23a2a">确认删除</button></div>', function (b2) {
+            b2.querySelector('#rdCancel').onclick = function () { openRosterModal(); };
+            b2.querySelector('#rdOk').onclick = function () {
+              var wasActive = S.profile.active === idx;
+              var r = L.rosterDelete(S.profile, idx);
+              if (!r.ok) { showToast('删除失败'); return; }
+              if (wasActive) {
+                S.save = S.profile.slots[r.active];
+                syncActive();
+                applyAudioSettings();
+                Battle.resetAll();
+                setTicker('已切换到：' + S.save.name + ' · ' + L.classOf(S.save).name + ' Lv.' + S.save.level);
+              }
+              writeSave(); renderAll();
+              openRosterModal();
+              showToast('已删除角色：' + it.name, 1600);
+            };
+          });
+        };
+      });
+      body.querySelector('#mOk').onclick = closeModal;
+    });
+  }
+
   /* ================= 设置：音效 / 导出 / 导入 / 重置 ================= */
   function openSettingsModal() {
-    var sv = S.save;
+    var st = (S.profile && S.profile.settings) || { sound: true, music: true };
     var html =
-      '<div class="set-row"><span>音效<small>点灯、战斗、技能、界面提示音</small></span><button class="btn set-btn btn-ghost" id="setSound">' + (sv.sound ? '已开启' : '已关闭') + '</button></div>' +
-      '<div class="set-row"><span>音乐<small>5 首程序化 BGM（主界面 / 战斗 / 首领 / 庄园矿山 / 塔）</small></span><button class="btn set-btn btn-ghost" id="setMusic">' + (sv.music !== false ? '已开启' : '已关闭') + '</button></div>' +
-      '<div class="set-block"><div class="set-label"><span>导出存档码（复制保存，可在别的设备导入）</span></div>' +
+      '<div class="set-row"><span>音效<small>点灯、战斗、技能、界面提示音（账号级）</small></span><button class="btn set-btn btn-ghost" id="setSound">' + (st.sound !== false ? '已开启' : '已关闭') + '</button></div>' +
+      '<div class="set-row"><span>音乐<small>5 首程序化 BGM（主界面 / 战斗 / 首领 / 庄园矿山 / 塔，账号级）</small></span><button class="btn set-btn btn-ghost" id="setMusic">' + (st.music !== false ? '已开启' : '已关闭') + '</button></div>' +
+      '<div class="set-block"><div class="set-label"><span>导出账号存档码（含全部角色 / 当前角色 / 设置，复制保存）</span></div>' +
       '<textarea class="set-area" id="expArea" readonly></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnCopy">复制存档码</button></div></div>' +
-      '<div class="set-block"><div class="set-label"><span>导入存档码（会覆盖当前进度）</span></div>' +
-      '<textarea class="set-area" id="impArea" placeholder="把 GUGU6. 开头的存档码粘贴到这里（旧的 GUGU2. / GUGU3. / GUGU4. / GUGU5. 也兼容）"></textarea>' +
+      '<div class="set-block"><div class="set-label"><span>导入存档码（GUGU7. 整号替换全部角色；旧版码只覆盖当前角色）</span></div>' +
+      '<textarea class="set-area" id="impArea" placeholder="把 GUGU7. 开头的账号存档码粘贴到这里（旧版 GUGU2. / GUGU3. / GUGU4. / GUGU5. / GUGU6. 也兼容）"></textarea>' +
       '<div style="margin-top:5px;text-align:right"><button class="btn set-btn btn-soft" id="btnImport">导入存档</button></div></div>' +
-      '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空所有进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
+      '<div class="set-row" style="border-top:1px solid #f3e6d3;border-bottom:0;margin-top:6px"><span>重置存档<small>清空全部角色与进度，重新开始</small></span><button class="btn set-btn btn-ghost" id="btnWipe" style="color:#d04a3a">重置</button></div>' +
       '<div class="brand-row"><img class="brand-logo" src="assets/art/brand/logo.webp" alt="菇菇远征"></div>' +
-      '<div class="set-note" style="text-align:center">菇菇远征 v1.9.2 · 离线单机版 · 进度自动保存在本机</div>' +
+      '<div class="set-note" style="text-align:center">菇菇远征 v2.0.0 · 离线单机版 · 进度自动保存在本机</div>' +
       '<div class="m-actions"><button class="btn btn-primary" id="mOk">关闭</button></div>';
     openModal('设置', html, function (body) {
-      body.querySelector('#expArea').value = L.encodeSave(S.save);
+      body.querySelector('#expArea').value = L.encodeProfile(S.profile);
       body.querySelector('#mOk').onclick = closeModal;
       body.querySelector('#setSound').onclick = function () {
-        S.save.sound = !S.save.sound;
-        A.setEnabled(S.save.sound);
-        this.textContent = S.save.sound ? '已开启' : '已关闭';
-        if (S.save.sound) A.sfx('lamp');
+        st.sound = !(st.sound !== false);
+        S.save.sound = st.sound;
+        A.setEnabled(st.sound);
+        this.textContent = st.sound ? '已开启' : '已关闭';
+        if (st.sound) A.sfx('lamp');
         writeSave();
       };
       body.querySelector('#setMusic').onclick = function () {
-        S.save.music = S.save.music === false ? true : false;
-        A.setMusicEnabled(S.save.music);
-        this.textContent = S.save.music ? '已开启' : '已关闭';
-        if (S.save.music) syncMusic();
+        st.music = !(st.music !== false);
+        S.save.music = st.music;
+        A.setMusicEnabled(st.music);
+        this.textContent = st.music ? '已开启' : '已关闭';
+        if (st.music) syncMusic();
         writeSave();
       };
       body.querySelector('#btnCopy').onclick = function () {
@@ -1572,20 +1776,36 @@
       };
       body.querySelector('#btnImport').onclick = function () {
         var code = body.querySelector('#impArea').value;
-        var obj = L.decodeSave(code);
-        if (!obj) { showToast('存档码无效或已损坏'); A.sfx('error'); return; }
-        adoptSave(obj);
+        var res = L.decodeProfileCode(code);
+        if (!res) { showToast('存档码无效或已损坏'); A.sfx('error'); return; }
+        if (res.kind === 'profile') {
+          openModal('导入账号存档', '<p>将用这份存档替换<b>当前全部角色与设置</b>（包括未单独导出的其它角色进度）。</p>' +
+            '<p style="font-size:12px;color:#a08a76">建议先把当前账号导出备份；此操作不可撤销。</p>' +
+            '<div class="m-actions"><button class="btn btn-ghost" id="imCancel">取消</button><button class="btn btn-primary" id="imOk">确认导入</button></div>', function (b2) {
+            b2.querySelector('#imCancel').onclick = closeModal;
+            b2.querySelector('#imOk').onclick = function () {
+              adoptProfile(res.profile);
+              closeModal();
+              A.sfx('evolve');
+              showToast('导入成功！', 2000);
+            };
+          });
+          return;
+        }
+        /* 旧版单角色码（GUGU2–6）：只覆盖当前角色槽位，其它角色保留 */
+        L.rosterImportLegacy(S.profile, res.save, Date.now());
+        adoptProfile(S.profile);
         closeModal();
         A.sfx('evolve');
-        showToast('导入成功！', 2000);
+        showToast('导入成功！旧版存档已导入到当前角色', 2200);
       };
       body.querySelector('#btnWipe').onclick = function () {
-        openModal('重置存档', '<p>将清空关卡进度、等级、职业、装备与金币，从头开始。<br>此操作不可撤销（建议先导出存档码备份）。</p>' +
+        openModal('重置存档', '<p>将清空<b>全部角色</b>的关卡进度、等级、职业、装备、金币、矿山、庄园与成就，整号从头开始。<br>此操作不可撤销（建议先导出账号存档码备份）。</p>' +
           '<div class="m-actions"><button class="btn btn-ghost" id="mCancel">取消</button><button class="btn btn-primary" id="mOk" style="background:linear-gradient(180deg,#ff7a6a,#e8503d);box-shadow:0 3px 0 #b23a2a">确认重置</button></div>', function (b2) {
           b2.querySelector('#mCancel').onclick = closeModal;
           b2.querySelector('#mOk').onclick = function () {
             Store.clear();
-            adoptSave(L.newSave());
+            adoptProfile(L.newProfile());
             closeModal();
             showToast('存档已重置，新的旅程开始啦');
           };
@@ -1594,18 +1814,13 @@
     });
   }
 
-  /* 切换到另一份存档（导入 / 重置） */
-  function adoptSave(obj) {
-    S.save = obj;
-    L.autoFillSkills(S.save);
-    L.autoFillRunes(S.save);
-    if (!L.canFast(S.save)) S.save.fast = false;
+  /* 整号切换（导入 / 重置）：替换 profile 并重新绑定 active 角色 */
+  function adoptProfile(profile) {
+    S.profile = profile ? L.sanitizeProfile(profile) : L.newProfile();
+    S.save = null;
+    syncActive();
     S.save.lastTime = Date.now(); S.save.oilTs = Date.now();
-    S.stats = L.computeStats(S.save);
-    S.power = L.power(S.stats);
-    syncSetFlags(S.stats);
-    A.setEnabled(S.save.sound !== false);
-    A.setMusicEnabled(S.save.music !== false);
+    applyAudioSettings();
     Battle.resetAll();
     renderAll();
     setTicker(S.save.totalLamps > 0 ? '欢迎回来，继续点灯变强吧' : '点一下神灯，开出你的第一件装备');
@@ -1760,6 +1975,7 @@
     $('btnEnhance').addEventListener('click', function () { if (challengeBusy()) return; doEnhance(); });
     $('btnComp').addEventListener('click', function () { if (challengeBusy()) return; openCompModal(); });
     $('btnChar').addEventListener('click', function () { if (challengeBusy()) return; openCharModal(); });
+    $('btnRoster').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openRosterModal(); });
     $('btnDungeon').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openChallengeModal(); });
     $('btnMine').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openMineModal(''); });
     $('btnManor').addEventListener('click', function () { A.unlock(); if (challengeBusy()) return; openManorModal(''); });
@@ -1799,7 +2015,7 @@
       else onResume();
     });
     root.addEventListener('pagehide', function () { applyOilRegen(); writeSave(); });
-    root.addEventListener('beforeunload', function () { if (S.save) { S.save.lastTime = Date.now(); try { Store.write(JSON.stringify(S.save)); } catch (e) { /* ignore */ } } });
+    root.addEventListener('beforeunload', function () { if (S.profile) { if (S.save) S.save.lastTime = Date.now(); try { Store.write(JSON.stringify(S.profile)); } catch (e) { /* ignore */ } } });
     root.addEventListener('resize', function () { if (guideActive()) positionGuide(); });
     /* 原生壳回调 */
     root.__onAppPause = function () { applyOilRegen(); writeSave(); };
@@ -1833,14 +2049,10 @@
 
   /* ================= 初始化 ================= */
   function boot() {
-    S.save = loadSave();
-    if (!S.save) S.save = L.newSave();
-    L.autoFillRunes(S.save);
-    S.stats = L.computeStats(S.save);
-    S.power = L.power(S.stats);
-    syncSetFlags(S.stats);
-    A.setEnabled(S.save.sound !== false);
-    A.setMusicEnabled(S.save.music !== false);
+    S.profile = loadSave();
+    if (!S.profile) S.profile = L.newProfile();
+    syncActive();
+    applyAudioSettings();
     A.music('title');
     Battle.init();
     buildSlots();
@@ -1853,7 +2065,7 @@
     writeSave();
     root.requestAnimationFrame(frame);
   }
-  GG.UI = { showToast: showToast, renderAll: renderAll, state: S };
+  GG.UI = { showToast: showToast, renderAll: renderAll, state: S, openRosterModal: openRosterModal, switchCharacter: switchCharacter, openCharModal: openCharModal };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', boot);
   else boot();
 })(typeof window !== 'undefined' ? window : globalThis);
